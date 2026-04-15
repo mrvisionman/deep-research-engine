@@ -1,0 +1,418 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2DDB6072D424D6D7A9A50602 /* WebCrawler.mm in Sources */ = {isa = PBXBuildFile; fileRef = 024340042BE1A471394EDA2F /* WebCrawler.mm */; };
+		2E0F31B799C233DC6C832AE4 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B601E8E502297C60F5B0715C /* ContentView.swift */; };
+		41983C98EBDB288009A24AF4 /* ResearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A368A8E1A7867679A9FABDBD /* ResearchEngine.swift */; };
+		4655900C5C481924447A8C3B /* ResearchAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C67A3343E40470B3A736B543 /* ResearchAppApp.swift */; };
+		668325B0DDD6BFB6B4102376 /* WebCrawler.mm in Sources */ = {isa = PBXBuildFile; fileRef = 024340042BE1A471394EDA2F /* WebCrawler.mm */; };
+		C66EEA03B483C143881DBD98 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 7BADA9D72F05D44A39C335C1 /* main.m */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		024340042BE1A471394EDA2F /* WebCrawler.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = WebCrawler.mm; sourceTree = "<group>"; };
+		1BE7AE701B65D0594551B604 /* ResearchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ResearchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		756F95013D509AA34E22F0A5 /* research-cli */ = {isa = PBXFileReference; includeInIndex = 0; path = "research-cli"; sourceTree = BUILT_PRODUCTS_DIR; };
+		7BADA9D72F05D44A39C335C1 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
+		A368A8E1A7867679A9FABDBD /* ResearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchEngine.swift; sourceTree = "<group>"; };
+		AD9B02392A9466C46B2BAF5E /* WebCrawler.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WebCrawler.h; sourceTree = "<group>"; };
+		AE3DFBA3A1EBFC6FEC0883A5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B601E8E502297C60F5B0715C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		C67A3343E40470B3A736B543 /* ResearchAppApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchAppApp.swift; sourceTree = "<group>"; };
+		CC448D08FBA0EE2CB8B5009D /* ResearchApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ResearchApp.entitlements; sourceTree = "<group>"; };
+		DEC47B25065432C9CEC80543 /* ResearchApp-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "ResearchApp-Bridging-Header.h"; sourceTree = "<group>"; };
+		F2530432564796378F6183E1 /* cli.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = cli.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		08C841ABC57AA67ECC6F101F = {
+			isa = PBXGroup;
+			children = (
+				F137F89B1E3558097B124D38 /* CLI */,
+				627DF610FD4FAD6E28DBB73E /* ResearchApp */,
+				F4A0BF04B70A0E7FEB242552 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		627DF610FD4FAD6E28DBB73E /* ResearchApp */ = {
+			isa = PBXGroup;
+			children = (
+				B601E8E502297C60F5B0715C /* ContentView.swift */,
+				AE3DFBA3A1EBFC6FEC0883A5 /* Info.plist */,
+				DEC47B25065432C9CEC80543 /* ResearchApp-Bridging-Header.h */,
+				CC448D08FBA0EE2CB8B5009D /* ResearchApp.entitlements */,
+				C67A3343E40470B3A736B543 /* ResearchAppApp.swift */,
+				A368A8E1A7867679A9FABDBD /* ResearchEngine.swift */,
+				AD9B02392A9466C46B2BAF5E /* WebCrawler.h */,
+				024340042BE1A471394EDA2F /* WebCrawler.mm */,
+			);
+			path = ResearchApp;
+			sourceTree = "<group>";
+		};
+		F137F89B1E3558097B124D38 /* CLI */ = {
+			isa = PBXGroup;
+			children = (
+				F2530432564796378F6183E1 /* cli.entitlements */,
+				7BADA9D72F05D44A39C335C1 /* main.m */,
+			);
+			path = CLI;
+			sourceTree = "<group>";
+		};
+		F4A0BF04B70A0E7FEB242552 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				756F95013D509AA34E22F0A5 /* research-cli */,
+				1BE7AE701B65D0594551B604 /* ResearchApp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		3A3FF1243FFCC845592E128A /* ResearchApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A39F8B12F58421C452CE367D /* Build configuration list for PBXNativeTarget "ResearchApp" */;
+			buildPhases = (
+				D2819316C8BB3F003BDECCED /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ResearchApp;
+			packageProductDependencies = (
+			);
+			productName = ResearchApp;
+			productReference = 1BE7AE701B65D0594551B604 /* ResearchApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D52EE866CAF9EF331CBADEC9 /* research-cli */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 95F906B517B47A0436C8EC3D /* Build configuration list for PBXNativeTarget "research-cli" */;
+			buildPhases = (
+				BCB3C56DFF73C1663C82F4CA /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "research-cli";
+			packageProductDependencies = (
+			);
+			productName = "research-cli";
+			productReference = 756F95013D509AA34E22F0A5 /* research-cli */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F4401E870039F9F514E63734 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					3A3FF1243FFCC845592E128A = {
+						ProvisioningStyle = Manual;
+					};
+					D52EE866CAF9EF331CBADEC9 = {
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = F90556FD14BF786E579C2797 /* Build configuration list for PBXProject "ResearchApp" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 08C841ABC57AA67ECC6F101F;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F4A0BF04B70A0E7FEB242552 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3A3FF1243FFCC845592E128A /* ResearchApp */,
+				D52EE866CAF9EF331CBADEC9 /* research-cli */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		BCB3C56DFF73C1663C82F4CA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2DDB6072D424D6D7A9A50602 /* WebCrawler.mm in Sources */,
+				C66EEA03B483C143881DBD98 /* main.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D2819316C8BB3F003BDECCED /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2E0F31B799C233DC6C832AE4 /* ContentView.swift in Sources */,
+				4655900C5C481924447A8C3B /* ResearchAppApp.swift in Sources */,
+				41983C98EBDB288009A24AF4 /* ResearchEngine.swift in Sources */,
+				668325B0DDD6BFB6B4102376 /* WebCrawler.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		410A9E46DB09EF34E3F8EB07 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+			};
+			name = Release;
+		};
+		56D82DA833070C6CAD24A027 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+			};
+			name = Debug;
+		};
+		82DB3BC996CA5AA8CA209FD0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = CLI/cli.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.mrvisionman.research-cli";
+				PRODUCT_NAME = "research-cli";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		83F23E838638F08795DFC90D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = ResearchApp/ResearchApp.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = ResearchApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mrvisionman.researchapp;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "ResearchApp/ResearchApp-Bridging-Header.h";
+			};
+			name = Debug;
+		};
+		8D155D36ABF71DE44708E6BC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = ResearchApp/ResearchApp.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = ResearchApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mrvisionman.researchapp;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "ResearchApp/ResearchApp-Bridging-Header.h";
+			};
+			name = Release;
+		};
+		9BA925B8045E995990EBFB9B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CODE_SIGN_ENTITLEMENTS = CLI/cli.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "com.mrvisionman.research-cli";
+				PRODUCT_NAME = "research-cli";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		95F906B517B47A0436C8EC3D /* Build configuration list for PBXNativeTarget "research-cli" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9BA925B8045E995990EBFB9B /* Debug */,
+				82DB3BC996CA5AA8CA209FD0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A39F8B12F58421C452CE367D /* Build configuration list for PBXNativeTarget "ResearchApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				83F23E838638F08795DFC90D /* Debug */,
+				8D155D36ABF71DE44708E6BC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F90556FD14BF786E579C2797 /* Build configuration list for PBXProject "ResearchApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				56D82DA833070C6CAD24A027 /* Debug */,
+				410A9E46DB09EF34E3F8EB07 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F4401E870039F9F514E63734 /* Project object */;
+}

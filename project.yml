@@ -1,0 +1,56 @@
+name: ResearchApp
+options:
+  bundleIdPrefix: com.mrvisionman
+  deploymentTarget:
+    macOS: "14.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+targets:
+  ResearchApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: ResearchApp
+        excludes:
+          - "**/.DS_Store"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mrvisionman.researchapp
+        INFOPLIST_FILE: ResearchApp/Info.plist
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        OTHER_LDFLAGS: ["-lc++"]
+        SWIFT_OBJC_BRIDGING_HEADER: ResearchApp/ResearchApp-Bridging-Header.h
+        ENABLE_APP_SANDBOX: NO
+    entitlements:
+      path: ResearchApp/ResearchApp.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+        com.apple.security.network.client: true
+
+  research-cli:
+    type: tool
+    platform: macOS
+    sources:
+      - path: CLI
+      - path: ResearchApp/WebCrawler.h
+      - path: ResearchApp/WebCrawler.mm
+    settings:
+      base:
+        PRODUCT_NAME: research-cli
+        PRODUCT_BUNDLE_IDENTIFIER: com.mrvisionman.research-cli
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        OTHER_LDFLAGS: ["-lc++"]
+        ENABLE_APP_SANDBOX: NO
+    entitlements:
+      path: CLI/cli.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+        com.apple.security.network.client: true
