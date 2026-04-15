@@ -80,36 +80,31 @@ int main(int argc, char *argv[]) {
             query = [NSString stringWithUTF8String:argv[1]];
         }
         
-        if (summaryOnly) {
-            printf("Researching: \"%s\" (summary only)\n\n", query.UTF8String);
-        } else {
-            printf("Researching: \"%s\"\n\n", query.UTF8String);
-        }
+        printf("Researching: \"%s\"%s\n\n", query.UTF8String, summaryOnly ? " (summary only)" : "");
         
         CLIResponder *responder = [CLIResponder new];
         
+        CFRunLoopRef runLoop = CFRunLoopGetCurrent();
+        __block BOOL finished = NO;
+        
+        [responder.crawler crawlWithQuery:query maxSites:500 completion:^{
+            finished = YES;
+            CFRunLoopStop(runLoop);
+        }];
+        
+        CFRunLoopRun();
+        
+        if (!finished) {
+            [responder.crawler stop];
+        }
+        
         if (summaryOnly) {
-            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-            [responder.crawler crawlWithQuery:query maxSites:500 completion:^{
-                dispatch_semaphore_signal(sem);
-            }];
-            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_SEC));
-            
             printf("\n========== RESEARCH SNAPSHOT ==========\n\n");
             printf("%s\n", responder.summaryBuffer.UTF8String);
             printf("========================================\n");
-            printf("Total results: %ld\n", (long)responder.resultCount);
-        } else {
-            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-            [responder.crawler crawlWithQuery:query maxSites:500 completion:^{
-                dispatch_semaphore_signal(sem);
-            }];
-            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_SEC));
-            
-            printf("\n========== SUMMARY ==========\n");
-            printf("Total results: %ld\n", (long)responder.resultCount);
-            printf("=============================\n");
         }
+        
+        printf("\nTotal results: %ld\n", (long)responder.resultCount);
         
         return 0;
     }
