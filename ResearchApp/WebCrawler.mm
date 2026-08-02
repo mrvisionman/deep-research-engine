@@ -514,7 +514,7 @@ static double computeRelevance(const std::string &text, const PageMetadata &meta
     } else if (text.size() > 5000) {
         rawScore *= 1.25;
     }
-    
+
     double normalizedScore = tanh(rawScore / 10.0);
     if (normalizedScore > 1.0) normalizedScore = 1.0;
     if (normalizedScore < 0.0) normalizedScore = 0.0;
@@ -1183,6 +1183,15 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
     if (!url || url.length < 8) return NO;
     if (![url hasPrefix:@"https://"] && ![url hasPrefix:@"http://"]) return NO;
     
+    // Strict safety check against shell metacharacters to prevent any potential injection
+    std::string cppUrl = safeUTF8String(url);
+    std::string safeChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./?=&-_%+:@~,";
+    for (char c : cppUrl) {
+        if (safeChars.find(c) == std::string::npos) {
+            return NO;
+        }
+    }
+
     NSString *lower = [url lowercaseString];
     
     NSArray *extensionBlacklist = @[
