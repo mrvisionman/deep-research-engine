@@ -16,9 +16,13 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *kSearchEngines;
 
 __attribute__((constructor)) static void initConstants() {
     kUserAgents = @[
-        @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+        @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3 Safari/605.1.15",
+        @"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0",
         @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        @"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_2) AppleWebKit/605.1.15"
+        @"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        @"Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3.1 Mobile/15E148 Safari/604.1",
+        @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0"
     ];
     kSearchEngines = @{
         @"DuckDuckGo":  @[ @"https://html.duckduckgo.com/html/?q=%@" ],
@@ -981,7 +985,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         
         NSString *url = urls[i];
         dispatch_group_enter(fetchGroup);
-        [self fetchAndExtract:url source:@"Search" query:query completion:^{
+        [self fetchAndExtract:url source:@"Search" referer:nil query:query completion:^{
             dispatch_group_leave(fetchGroup);
         }];
         
@@ -1037,7 +1041,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
             if (!self.running->load()) break;
             NSString *url = toBeCrawled[i];
             dispatch_group_enter(deepGroup);
-            [self fetchAndExtract:url source:@"Deep Crawl" query:query completion:^{
+            [self fetchAndExtract:url source:@"Deep Crawl" referer:nil query:query completion:^{
                 dispatch_group_leave(deepGroup);
             }];
         }
@@ -1104,16 +1108,21 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
     }] resume];
 }
 
-- (void)fetchAndExtract:(NSString *)urlString source:(NSString *)source query:(NSString *)query completion:(void (^)(void))completion {
+- (void)fetchAndExtract:(NSString *)urlString source:(NSString *)source referer:(NSString *)referer query:(NSString *)query completion:(void (^)(void))completion {
     if (!self.running->load()) { completion(); return; }
     
     [self.delegate crawler:self didStartCrawl:urlString];
     
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
     [req setValue:randomUA() forHTTPHeaderField:@"User-Agent"];
-    [req setValue:@"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" forHTTPHeaderField:@"Accept"];
+    [req setValue:@"text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8" forHTTPHeaderField:@"Accept"];
     [req setValue:@"en-US,en;q=0.9" forHTTPHeaderField:@"Accept-Language"];
     [req setValue:@"gzip, deflate" forHTTPHeaderField:@"Accept-Encoding"];
+    [req setValue:@"1" forHTTPHeaderField:@"DNT"];
+    [req setValue:@"keep-alive" forHTTPHeaderField:@"Connection"];
+    if (referer) {
+        [req setValue:referer forHTTPHeaderField:@"Referer"];
+    }
     [req setTimeoutInterval:15.0];
     
     [[self.session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {

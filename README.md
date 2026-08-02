@@ -1,6 +1,6 @@
 # Deep Research Engine (Borderline SOTA)
 
-Native macOS application, SwiftUI GUI, C++ Objective-C++ crawler engine, and a **Pure, Standalone C++ Variant** designed to run headless on Windows, Linux, and macOS laptops.
+Native macOS application, SwiftUI GUI, C++ Objective-C++ crawler engine, and a **Pure, Standalone C++ Variant** designed to run headless with high speed and browser emulation on Windows, Linux, and macOS laptops.
 
 Searches across 10 search engines, crawls discovered pages in parallel, extracts metadata and cleans boilerplate, scores relevance with BM25 proximity, and synthesizes a high-fidelity research snapshot.
 
@@ -10,11 +10,12 @@ Searches across 10 search engines, crawls discovered pages in parallel, extracts
 
 This engine incorporates borderline state-of-the-art information retrieval, cybersecurity, and synthesis pipelines:
 
-1. **O(N) Tag Stripper & Boilerplate Filter (ReDoS Protection)**: Replaced standard backtracking regexes with a linear-time single-pass C++ layout state-machine that skips content in script/style/nav/aside/footer/form blocks and filters remaining paragraphs via text-to-anchor link density heuristics.
-2. **Advanced BM25 & Proximity Scoring**: Upgrades keyword matching to log-frequency term weighting (TF), unique-query-term coverage multipliers, minimum-term-distance proximity boosts, and trusted domain authority multipliers (boosting `.edu`, `.gov`, `.mil`, and reference journals while penalizing stubs).
-3. **Automated Fact & Claims Synthesis**: Automatically splits text into sentences and mines for statistical indicators (numbers, dates, currency, percentages) and claims (verbs like *concluded, discovered, announced, breakthrough*), de-duplicating and citing them.
-4. **Q&A FAQ Mining**: Detects direct user-oriented questions ending in `?` and pairs them with their subsequent answer sentences to provide instant context mappings.
-5. **Thread-Safety & MIME-Type Guards**: Synchronizes concurrent state writes with `@synchronized` blocks, uses safe UTF-8 conversions, ignores binary/media MIME types, and caps payload lengths to 5MB to prevent memory exhaustion.
+1. **Anti-Scraping & Block Bypass**: Integrates dynamic User-Agent rotation (rotating Chrome, Safari, Firefox, Edge, and iOS/Android UAs) and standard headers (`Accept`, `Accept-Language`, `DNT`, `Connection: keep-alive`) to emulate real web browsers.
+2. **O(N) Tag Stripper & Boilerplate Filter (ReDoS Protection)**: Replaced standard backtracking regexes with a linear-time single-pass C++ layout state-machine that skips content in script/style/nav/aside/footer/form blocks and filters remaining paragraphs via text-to-anchor link density heuristics.
+3. **Advanced BM25 & Proximity Scoring**: Upgrades keyword matching to log-frequency term weighting (TF), unique-query-term coverage multipliers, minimum-term-distance proximity boosts, and trusted domain authority multipliers (boosting `.edu`, `.gov`, `.mil`, and reference journals while penalizing stubs).
+4. **Automated Fact & Claims Synthesis**: Automatically splits text into sentences and mines for statistical indicators (numbers, dates, currency, percentages) and claims (verbs like *concluded, discovered, announced, breakthrough*), de-duplicating and citing them.
+5. **Q&A FAQ Mining**: Detects direct user-oriented questions ending in `?` and pairs them with their subsequent answer sentences to provide instant context mappings.
+6. **Thread-Safety, Concurrency Limit & MIME-Type Guards**: Synchronizes concurrent state writes with `@synchronized` blocks, uses safe UTF-8 conversions, ignores binary/media MIME types, caps payload lengths to 5MB, and implements an **Atomic Concurrency Controller** to prevent thread exhaustion.
 
 ---
 
@@ -27,17 +28,6 @@ This engine incorporates borderline state-of-the-art information retrieval, cybe
 
 ### Search Engines
 DuckDuckGo, Brave, Ecosia, Qwant, Mojeek, Startpage, Swisscows, Yandex, Bing, Google
-
-### Crawl Pipeline
-1. **Phase 1** — Query all 10 search engines in parallel, extract result URLs
-2. **Phase 1b** — Crawl discovered pages, extract text, score relevance
-3. **Phase 2** — Deep crawl: follow links from discovered pages
-4. **Phase 3** — Assemble research snapshot with domain/URL counts
-
-### Requirements
-- macOS 14.0+
-- Xcode 15+
-- [xcodegen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 
 ### Build
 ```bash
@@ -70,19 +60,16 @@ g++ -std=c++17 -O3 portable_main.cpp -o research-cli-cpp
 cl /EHsc /O2 /std:c++17 portable_main.cpp /Fe:research-cli-cpp.exe
 ```
 
-### Usage
+### Usage & Advanced Customization Flags
 ```bash
-# Run deep research from the console
+# Run deep research from the console with default values
 ./research-cli-cpp "your search query"
+
+# Run with customized concurrency threads, crawled sites limit, and HTTP timeout
+./research-cli-cpp --concurrency 20 --max-sites 30 --timeout 8 "machine learning in medicine"
 ```
 
----
-
-## Features Summary
-
-- 10 parallel search engines
-- Linear O(N) C++ HTML parser & boilerplate density filter
-- URL filtering & Redirect unwrapper (Google, Startpage, etc.)
-- BM25 and Term Proximity relevance scoring per query term
-- Multi-threaded parallel fetching using std::async (Portable) or NSURLSession (Mac)
-- Automated findings mining, Q&A extraction, and domain-tiered bibliography synthesis
+#### Options:
+- `--concurrency <N>` : Maximum parallel fetch threads executing at once (default: `10`, range: `1` to `100`).
+- `--max-sites <N>`   : Maximum unique sites to discover and crawl (default: `15`, range: `1` to `1000`).
+- `--timeout <sec>`   : HTTP request timeout in seconds per page load (default: `12`, range: `1` to `120`).

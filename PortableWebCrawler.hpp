@@ -15,6 +15,7 @@
 #include <mutex>
 #include <thread>
 #include <future>
+#include <condition_variable>
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
@@ -836,8 +837,34 @@ public:
         return s;
     }
 
-    std::string fetchUrl(const std::string &url) {
-        std::string cmd = "curl -s -L -m 12 --max-filesize 5242880 \"" + sanitizeShellArg(url) + "\"";
+    std::string fetchUrl(const std::string &url, const std::string &referer = "", int timeoutSeconds = 12) {
+        std::vector<std::string> uas = {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3 Safari/605.1.15",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:123.0) Gecko/20100101 Firefox/123.0",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_3_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3.1 Mobile/15E148 Safari/604.1",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0"
+        };
+
+        // Pseudo-random selection
+        unsigned int seed = (unsigned int)std::time(nullptr) + (unsigned int)std::hash<std::string>{}(url);
+        std::string ua = uas[seed % uas.size()];
+
+        std::string cmd = "curl -s -L -m " + std::to_string(timeoutSeconds) + " --max-filesize 5242880 "
+                          "-H \"User-Agent: " + ua + "\" "
+                          "-H \"Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8\" "
+                          "-H \"Accept-Language: en-US,en;q=0.9\" "
+                          "-H \"Connection: keep-alive\" "
+                          "-H \"DNT: 1\" ";
+
+        if (!referer.empty()) {
+            cmd += "-H \"Referer: " + sanitizeShellArg(referer) + "\" ";
+        }
+
+        cmd += "\"" + sanitizeShellArg(url) + "\"";
+
         FILE *pipe = popen(cmd.c_str(), "r");
         if (!pipe) return "";
 
@@ -899,7 +926,7 @@ public:
         return true;
     }
 
-    void crawl(const std::string &query, size_t maxSites, std::function<void(const std::string &)> logCb) {
+    void crawl(const std::string &query, size_t maxSites, size_t concurrencyLimit, int timeoutSeconds, std::function<void(const std::string &)> logCb) {
         running = true;
         visitedURLs.clear();
         cache.clear();
@@ -962,22 +989,34 @@ public:
         }
 
         size_t toFetch = std::min(discoveredURLs.size(), maxSites);
-        logCb("[phase] Phase 1b: Crawling search results (" + std::to_string(toFetch) + " pages)...");
+        logCb("[phase] Phase 1b: Crawling search results (" + std::to_string(toFetch) + " pages) with concurrency limit " + std::to_string(concurrencyLimit) + "...");
 
         std::vector<std::future<void>> crawlTasks;
         std::mutex cacheMutex;
 
+        std::atomic<size_t> activeCount(0);
+        std::mutex queueMutex;
+        std::condition_variable cv;
+
         for (size_t i = 0; i < toFetch; i++) {
             std::string url = discoveredURLs[i];
+
+            std::unique_lock<std::mutex> lock(queueMutex);
+            cv.wait(lock, [&]() { return activeCount < concurrencyLimit; });
+            activeCount++;
+            lock.unlock();
+
             crawlTasks.push_back(std::async(std::launch::async, [&, url=url]() {
                 logCb("  [fetch] " + url);
-                std::string bodyHtml = fetchUrl(url);
-                if (bodyHtml.size() < 100) return;
-
-                {
-                    std::lock_guard<std::mutex> lock(cacheMutex);
+                std::string bodyHtml = fetchUrl(url, "", timeoutSeconds);
+                if (bodyHtml.size() >= 100) {
+                    std::lock_guard<std::mutex> cacheLock(cacheMutex);
                     cache[url] = bodyHtml;
                 }
+
+                std::lock_guard<std::mutex> queueLock(queueMutex);
+                activeCount--;
+                cv.notify_one();
             }));
         }
 
@@ -1001,18 +1040,27 @@ public:
         }
 
         size_t deepLimit = std::min(toBeCrawled.size(), maxSites / 3);
-        logCb("[phase] Fetching " + std::to_string(deepLimit) + " additional deep crawl pages...");
+        logCb("[phase] Fetching " + std::to_string(deepLimit) + " additional deep crawl pages with concurrency limit " + std::to_string(concurrencyLimit) + "...");
         std::vector<std::future<void>> deepTasks;
         for (size_t i = 0; i < deepLimit; i++) {
             std::string url = toBeCrawled[i];
+
+            std::unique_lock<std::mutex> lock(queueMutex);
+            cv.wait(lock, [&]() { return activeCount < concurrencyLimit; });
+            activeCount++;
+            lock.unlock();
+
             deepTasks.push_back(std::async(std::launch::async, [&, url=url]() {
                 logCb("  [fetch-deep] " + url);
-                std::string bodyHtml = fetchUrl(url);
-                if (bodyHtml.size() < 100) return;
-                {
-                    std::lock_guard<std::mutex> lock(cacheMutex);
+                std::string bodyHtml = fetchUrl(url, "", timeoutSeconds);
+                if (bodyHtml.size() >= 100) {
+                    std::lock_guard<std::mutex> cacheLock(cacheMutex);
                     cache[url] = bodyHtml;
                 }
+
+                std::lock_guard<std::mutex> queueLock(queueMutex);
+                activeCount--;
+                cv.notify_one();
             }));
         }
 
