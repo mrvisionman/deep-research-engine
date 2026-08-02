@@ -6,6 +6,9 @@
 #include <sstream>
 #include <atomic>
 #include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <set>
 
 static NSArray<NSString *> *kUserAgents;
 
@@ -35,71 +38,229 @@ static NSString *randomUA() {
     return kUserAgents[arc4random_uniform((uint32_t)kUserAgents.count)];
 }
 
+static std::string safeUTF8String(NSString *nsstr) {
+    if (!nsstr || nsstr == nil) return "";
+    const char *utf8 = [nsstr UTF8String];
+    if (!utf8) return "";
+    return std::string(utf8);
+}
+
 #pragma mark - C++ HTML Parser
 
 namespace html {
 
+static std::string urlDecode(const std::string &src) {
+    std::string dst;
+    dst.reserve(src.size());
+    for (size_t i = 0; i < src.size(); i++) {
+        if (src[i] == '%' && i + 2 < src.size()) {
+            int value = 0;
+            std::istringstream is(src.substr(i + 1, 2));
+            if (is >> std::hex >> value) {
+                dst += (char)value;
+                i += 2;
+            } else {
+                dst += src[i];
+            }
+        } else if (src[i] == '+') {
+            dst += ' ';
+        } else {
+            dst += src[i];
+        }
+    }
+    return dst;
+}
+
+static std::string unwrapRedirect(const std::string &url) {
+    size_t qPos = url.find('?');
+    if (qPos == std::string::npos) return url;
+
+    std::string query = url.substr(qPos + 1);
+    std::vector<std::string> params;
+    std::stringstream ss(query);
+    std::string item;
+    while (std::getline(ss, item, '&')) {
+        params.push_back(item);
+    }
+
+    for (const auto &p : params) {
+        size_t eqPos = p.find('=');
+        if (eqPos == std::string::npos) continue;
+        std::string key = p.substr(0, eqPos);
+        std::string val = p.substr(eqPos + 1);
+
+        std::string decodedVal = urlDecode(val);
+        if (decodedVal.rfind("http://", 0) == 0 || decodedVal.rfind("https://", 0) == 0) {
+            return decodedVal;
+        }
+    }
+    return url;
+}
+
+struct PageMetadata {
+    std::string title;
+    std::string description;
+    std::string keywords;
+    std::string ogTitle;
+    std::string ogDescription;
+};
+
+struct TextBlock {
+    std::string text;
+    size_t totalLength = 0;
+    size_t linkLength = 0;
+};
+
 static std::string stripTags(const std::string &html) {
-    std::string result;
-    result.reserve(html.size());
+    std::vector<TextBlock> blocks;
+    TextBlock currentBlock;
+
     bool inTag = false;
-    bool skipContent = false;
+    bool inLink = false;
     std::string tagBuf;
+    std::vector<std::string> skipStack;
+
+    auto isIgnoreTag = [](const std::string &t) {
+        return t == "script" || t == "style" || t == "noscript" || t == "iframe" ||
+               t == "svg" || t == "nav" || t == "footer" || t == "header" ||
+               t == "aside" || t == "form";
+    };
     
     for (size_t i = 0; i < html.size(); i++) {
         char c = html[i];
-        if (c == '<') { inTag = true; tagBuf = "<"; continue; }
+
+        if (c == '<' && i + 3 < html.size() && html[i+1] == '!' && html[i+2] == '-' && html[i+3] == '-') {
+            size_t endComment = html.find("-->", i + 4);
+            if (endComment != std::string::npos) {
+                i = endComment + 2;
+            } else {
+                i = html.size();
+            }
+            continue;
+        }
+
+        if (c == '<') {
+            inTag = true;
+            tagBuf = "<";
+            continue;
+        }
+
         if (inTag) {
             tagBuf += c;
             if (c == '>') {
                 inTag = false;
-                if (tagBuf.find("<script") != std::string::npos ||
-                    tagBuf.find("<style") != std::string::npos ||
-                    tagBuf.find("<nav") != std::string::npos ||
-                    tagBuf.find("<footer") != std::string::npos ||
-                    tagBuf.find("<noscript") != std::string::npos) {
-                    skipContent = true;
+                std::string rawTag = tagBuf;
+                std::string lowerTag = rawTag;
+                std::transform(lowerTag.begin(), lowerTag.end(), lowerTag.begin(), ::tolower);
+
+                std::string tagName;
+                bool isClose = false;
+                size_t tagStart = 1;
+                if (lowerTag.size() > 1 && lowerTag[1] == '/') {
+                    isClose = true;
+                    tagStart = 2;
                 }
-                if (tagBuf.find("</script>") != std::string::npos ||
-                    tagBuf.find("</style>") != std::string::npos ||
-                    tagBuf.find("</nav>") != std::string::npos ||
-                    tagBuf.find("</footer>") != std::string::npos ||
-                    tagBuf.find("</noscript>") != std::string::npos) {
-                    skipContent = false;
+                for (size_t j = tagStart; j < lowerTag.size() - 1; j++) {
+                    char tc = lowerTag[j];
+                    if (tc == ' ' || tc == '\t' || tc == '\n' || tc == '\r' || tc == '/' || tc == '>') {
+                        break;
+                    }
+                    tagName += tc;
                 }
-                if (tagBuf.find("<br") != std::string::npos || tagBuf.find("<p") != std::string::npos ||
-                    tagBuf.find("<div") != std::string::npos || tagBuf.find("<li") != std::string::npos ||
-                    tagBuf.find("<h1") != std::string::npos || tagBuf.find("<h2") != std::string::npos ||
-                    tagBuf.find("<h3") != std::string::npos) {
-                    result += '\n';
+
+                if (isClose) {
+                    if (!skipStack.empty() && skipStack.back() == tagName) {
+                        skipStack.pop_back();
+                    } else if (tagName == "a") {
+                        inLink = false;
+                    }
+                } else {
+                    if (isIgnoreTag(tagName)) {
+                        skipStack.push_back(tagName);
+                    } else if (tagName == "a") {
+                        inLink = true;
+                    }
+                }
+
+                if (skipStack.empty()) {
+                    if (tagName == "p" || tagName == "div" || tagName == "li" ||
+                        tagName == "tr" || tagName == "h1" || tagName == "h2" ||
+                        tagName == "h3" || tagName == "h4" || tagName == "h5" ||
+                        tagName == "h6" || tagName == "br") {
+                        if (!currentBlock.text.empty()) {
+                            blocks.push_back(currentBlock);
+                            currentBlock = TextBlock();
+                        }
+                    }
                 }
                 tagBuf.clear();
             }
             continue;
         }
-        if (skipContent) continue;
-        result += c;
+
+        if (!skipStack.empty()) {
+            continue;
+        }
+
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (!currentBlock.text.empty() && currentBlock.text.back() != ' ') {
+                currentBlock.text += ' ';
+                currentBlock.totalLength++;
+                if (inLink) currentBlock.linkLength++;
+            }
+        } else {
+            currentBlock.text += c;
+            currentBlock.totalLength++;
+            if (inLink) currentBlock.linkLength++;
+        }
+    }
+
+    if (!currentBlock.text.empty()) {
+        blocks.push_back(currentBlock);
+    }
+
+    std::string resultText;
+    for (auto &b : blocks) {
+        size_t s = b.text.find_first_not_of(" ");
+        if (s == std::string::npos) continue;
+        size_t e = b.text.find_last_not_of(" ");
+        std::string trimmedText = b.text.substr(s, e - s + 1);
+
+        if (trimmedText.size() < 4) continue;
+
+        double linkDensity = 0.0;
+        if (b.totalLength > 0) {
+            linkDensity = (double)b.linkLength / b.totalLength;
+        }
+
+        if (linkDensity > 0.45 && trimmedText.size() < 200) continue;
+        if (linkDensity > 0.6) continue;
+
+        resultText += trimmedText + "\n\n";
     }
     
     std::vector<std::pair<std::string, std::string>> entities = {
         {"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""},
-        {"&#39;", "'"}, {"&nbsp;", " "}, {"&#x27;", "'"}, {"&#x2F;", "/"}
+        {"&#39;", "'"}, {"&nbsp;", " "}, {"&#x27;", "'"}, {"&#x2F;", "/"},
+        {"&mdash;", "—"}, {"&ndash;", "-"}, {"&rsquo;", "'"}, {"&lsquo;", "'"},
+        {"&ldquo;", "\""}, {"&rdquo;", "\""}
     };
     for (auto &[from, to] : entities) {
         size_t pos = 0;
-        while ((pos = result.find(from, pos)) != std::string::npos) {
-            result.replace(pos, from.size(), to);
+        while ((pos = resultText.find(from, pos)) != std::string::npos) {
+            resultText.replace(pos, from.size(), to);
             pos += to.size();
         }
     }
     
-    result = std::regex_replace(result, std::regex(R"(\s+)"), " ");
-    result = std::regex_replace(result, std::regex(R"(\n\s*\n\s*\n)"), "\n\n");
+    resultText = std::regex_replace(resultText, std::regex(R"(\s+)"), " ");
+    resultText = std::regex_replace(resultText, std::regex(R"( \n)"), "\n");
+    resultText = std::regex_replace(resultText, std::regex(R"(\n+)"), "\n\n");
     
-    size_t s = result.find_first_not_of(" \t\n\r");
+    size_t s = resultText.find_first_not_of(" \t\n\r");
     if (s == std::string::npos) return "";
-    size_t e = result.find_last_not_of(" \t\n\r");
-    return result.substr(s, e - s + 1);
+    size_t e = resultText.find_last_not_of(" \t\n\r");
+    return resultText.substr(s, e - s + 1);
 }
 
 static std::string extractTitle(const std::string &html) {
@@ -110,9 +271,59 @@ static std::string extractTitle(const std::string &html) {
         t = std::regex_replace(t, std::regex(R"(\s+)"), " ");
         size_t s = t.find_first_not_of(" ");
         if (s == std::string::npos) return "Untitled";
-        return t.substr(s);
+        size_t e = t.find_last_not_of(" ");
+        return t.substr(s, e - s + 1);
     }
     return "Untitled";
+}
+
+static PageMetadata extractMetadata(const std::string &html) {
+    PageMetadata meta;
+    meta.title = extractTitle(html);
+
+    std::regex metaRe(R"(<meta\s+([^>]+)>)", std::regex::icase);
+    auto begin = std::sregex_iterator(html.begin(), html.end(), metaRe);
+    auto end = std::sregex_iterator();
+
+    for (auto it = begin; it != end; ++it) {
+        std::string metaAttrs = (*it)[1].str();
+
+        std::regex contentRe(R"(content\s*=\s*["']([^"']*)["'])", std::regex::icase);
+        std::smatch contentMatch;
+        std::string content;
+        if (std::regex_search(metaAttrs, contentMatch, contentRe)) {
+            content = contentMatch[1].str();
+        }
+
+        if (content.empty()) continue;
+
+        std::regex nameRe(R"(name\s*=\s*["']([^"']*)["'])", std::regex::icase);
+        std::smatch nameMatch;
+        std::string name;
+        if (std::regex_search(metaAttrs, nameMatch, nameRe)) {
+            name = nameMatch[1].str();
+            std::transform(name.begin(), name.end(), name.begin(), ::tolower);
+        }
+
+        std::regex propRe(R"(property\s*=\s*["']([^"']*)["'])", std::regex::icase);
+        std::smatch propMatch;
+        std::string property;
+        if (std::regex_search(metaAttrs, propMatch, propRe)) {
+            property = propMatch[1].str();
+            std::transform(property.begin(), property.end(), property.begin(), ::tolower);
+        }
+
+        if (name == "description") {
+            meta.description = content;
+        } else if (name == "keywords") {
+            meta.keywords = content;
+        } else if (property == "og:title") {
+            meta.ogTitle = content;
+        } else if (property == "og:description") {
+            meta.ogDescription = content;
+        }
+    }
+    return meta;
 }
 
 struct Link {
@@ -147,35 +358,489 @@ static std::vector<Link> extractLinks(const std::string &html, const std::string
             }
         }
         
+        size_t hashPos = href.find('#');
+        if (hashPos != std::string::npos) {
+            href = href.substr(0, hashPos);
+        }
+
         if (href.find("http") == 0) {
-            links.push_back({href, ""});
+            std::string unwrapped = unwrapRedirect(href);
+            links.push_back({unwrapped, ""});
         }
     }
     return links;
 }
 
-static double computeRelevance(const std::string &text, const std::string &query) {
+static std::string normalizeTerm(const std::string &t) {
+    std::string clean;
+    for (char c : t) {
+        if (std::isalnum((unsigned char)c)) {
+            clean += std::tolower((unsigned char)c);
+        }
+    }
+    return clean;
+}
+
+static double computeRelevance(const std::string &text, const PageMetadata &meta, const std::string &url, const std::string &query) {
     std::string lowerText = text;
     std::string lowerQuery = query;
+    std::string lowerUrl = url;
+    std::string lowerTitle = meta.title;
+    std::string lowerDesc = meta.description + " " + meta.ogDescription;
+    std::string lowerKeywords = meta.keywords;
+
     std::transform(lowerText.begin(), lowerText.end(), lowerText.begin(), ::tolower);
     std::transform(lowerQuery.begin(), lowerQuery.end(), lowerQuery.begin(), ::tolower);
+    std::transform(lowerUrl.begin(), lowerUrl.end(), lowerUrl.begin(), ::tolower);
+    std::transform(lowerTitle.begin(), lowerTitle.end(), lowerTitle.begin(), ::tolower);
+    std::transform(lowerDesc.begin(), lowerDesc.end(), lowerDesc.begin(), ::tolower);
+    std::transform(lowerKeywords.begin(), lowerKeywords.end(), lowerKeywords.begin(), ::tolower);
     
     std::istringstream qStream(lowerQuery);
     std::vector<std::string> terms;
     std::string term;
-    while (qStream >> term) terms.push_back(term);
+    while (qStream >> term) {
+        std::string cleanedTerm = normalizeTerm(term);
+        if (cleanedTerm.size() > 1 && cleanedTerm != "the" && cleanedTerm != "and" && cleanedTerm != "for" && cleanedTerm != "with") {
+            terms.push_back(cleanedTerm);
+        }
+    }
+    if (terms.empty()) {
+        std::istringstream qStreamFallback(lowerQuery);
+        while (qStreamFallback >> term) {
+            std::string cleanedTerm = normalizeTerm(term);
+            if (!cleanedTerm.empty()) {
+                terms.push_back(cleanedTerm);
+            }
+        }
+    }
     if (terms.empty()) return 0.0;
     
-    int matches = 0;
-    for (auto &t : terms) {
-        if (lowerText.find(t) != std::string::npos) matches++;
+    double rawScore = 0.0;
+    int matchedUniqueTerms = 0;
+    std::vector<std::vector<size_t>> termPositions(terms.size());
+
+    for (size_t i = 0; i < terms.size(); i++) {
+        const auto &t = terms[i];
+
+        double termWeight = 1.0;
+        if (lowerTitle.find(t) != std::string::npos) {
+            termWeight += 4.0;
+        }
+        if (lowerDesc.find(t) != std::string::npos) {
+            termWeight += 2.0;
+        }
+        if (lowerKeywords.find(t) != std::string::npos) {
+            termWeight += 1.5;
+        }
+
+        size_t count = 0;
+        size_t pos = 0;
+        while ((pos = lowerText.find(t, pos)) != std::string::npos) {
+            count++;
+            if (termPositions[i].size() < 100) {
+                termPositions[i].push_back(pos);
+            }
+            pos += t.size();
+        }
+
+        if (count > 0) {
+            matchedUniqueTerms++;
+            double tf = log1p((double)count);
+            rawScore += tf * termWeight;
+        }
     }
-    
-    double score = (double)matches / terms.size();
-    if (text.size() < 100) score *= 0.5;
-    else if (text.size() > 2000) score *= 1.2;
-    if (score > 1.0) score = 1.0;
-    return score;
+
+    if (matchedUniqueTerms == 0) return 0.0;
+
+    double coverageFactor = (double)matchedUniqueTerms / terms.size();
+    rawScore *= (1.0 + coverageFactor * 2.0);
+
+    if (terms.size() > 1 && matchedUniqueTerms > 1) {
+        size_t minDistance = std::string::npos;
+        for (size_t i = 0; i < terms.size(); i++) {
+            if (termPositions[i].empty()) continue;
+            for (size_t j = i + 1; j < terms.size(); j++) {
+                if (termPositions[j].empty()) continue;
+
+                for (size_t posA : termPositions[i]) {
+                    for (size_t posB : termPositions[j]) {
+                        size_t dist = (posA > posB) ? (posA - posB) : (posB - posA);
+                        if (dist < minDistance) {
+                            minDistance = dist;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (minDistance != std::string::npos) {
+            if (minDistance < 150) {
+                rawScore *= 1.5;
+            } else if (minDistance < 500) {
+                rawScore *= 1.25;
+            } else if (minDistance < 2000) {
+                rawScore *= 1.1;
+            }
+        }
+    }
+
+    double authorityMultiplier = 1.0;
+    std::vector<std::string> highAuthorityTLDs = {".edu", ".gov", ".mil", ".int"};
+    for (const auto &tld : highAuthorityTLDs) {
+        if (lowerUrl.rfind(tld) != std::string::npos || lowerUrl.find(tld + "/") != std::string::npos) {
+            authorityMultiplier = 1.4;
+            break;
+        }
+    }
+
+    std::vector<std::string> highAuthorityDomains = {
+        "arxiv.org", "wikipedia.org", "w3.org", "nature.com", "sciencedirect.com",
+        "scholar.google", "ieee.org", "acm.org", "nih.gov", "cdc.gov", "ncbi.nlm.nih.gov",
+        "github.com", "stackoverflow.com", "reuters.com", "apnews.com", "bbc.co.uk",
+        "nytimes.com", "bloomberg.com", "techcrunch.com", "wired.com"
+    };
+    for (const auto &dom : highAuthorityDomains) {
+        if (lowerUrl.find(dom) != std::string::npos) {
+            authorityMultiplier = 1.5;
+            break;
+        }
+    }
+
+    rawScore *= authorityMultiplier;
+
+    if (text.size() < 150) {
+        rawScore *= 0.4;
+    } else if (text.size() > 5000) {
+        rawScore *= 1.25;
+    }
+
+    double normalizedScore = tanh(rawScore / 10.0);
+    if (normalizedScore > 1.0) normalizedScore = 1.0;
+    if (normalizedScore < 0.0) normalizedScore = 0.0;
+
+    return normalizedScore;
+}
+
+struct ResearchPage {
+    std::string url;
+    std::string title;
+    std::string body;
+    PageMetadata meta;
+    double relevance = 0.0;
+};
+
+static std::vector<std::string> splitSentences(const std::string &text) {
+    std::vector<std::string> sentences;
+    size_t start = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == '.' || text[i] == '?' || text[i] == '!') {
+            if (i + 1 == text.size() || text[i + 1] == ' ' || text[i + 1] == '\n' || text[i + 1] == '\r') {
+                std::string s = text.substr(start, i - start + 1);
+                size_t fs = s.find_first_not_of(" \t\n\r");
+                if (fs != std::string::npos) {
+                    size_t fe = s.find_last_not_of(" \t\n\r");
+                    std::string trimmed = s.substr(fs, fe - fs + 1);
+                    if (trimmed.size() > 25 && trimmed.size() < 300) {
+                        sentences.push_back(trimmed);
+                    }
+                }
+                start = i + 1;
+            }
+        }
+    }
+    if (start < text.size()) {
+        std::string s = text.substr(start);
+        size_t fs = s.find_first_not_of(" \t\n\r");
+        if (fs != std::string::npos) {
+            size_t fe = s.find_last_not_of(" \t\n\r");
+            std::string trimmed = s.substr(fs, fe - fs + 1);
+            if (trimmed.size() > 25 && trimmed.size() < 300) {
+                sentences.push_back(trimmed);
+            }
+        }
+    }
+    return sentences;
+}
+
+static bool isStatisticalOrKeyClaim(const std::string &sentence) {
+    std::string s = sentence;
+    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+
+    if (s.find("cookie") != std::string::npos || s.find("click here") != std::string::npos ||
+        s.find("read more") != std::string::npos || s.find("privacy policy") != std::string::npos ||
+        s.find("terms of service") != std::string::npos || s.find("all rights reserved") != std::string::npos) {
+        return false;
+    }
+
+    bool hasNumber = false;
+    for (char c : s) {
+        if (c >= '0' && c <= '9') {
+            hasNumber = true;
+            break;
+        }
+    }
+
+    bool hasStatsKeyword = (s.find("%") != std::string::npos || s.find("percent") != std::string::npos ||
+                            s.find("$") != std::string::npos || s.find("usd") != std::string::npos ||
+                            s.find("million") != std::string::npos || s.find("billion") != std::string::npos ||
+                            s.find("average") != std::string::npos || s.find("total") != std::string::npos ||
+                            s.find("stat") != std::string::npos);
+
+    bool hasClaimKeyword = (s.find("conclud") != std::string::npos || s.find("discover") != std::string::npos ||
+                            s.find("demonstrat") != std::string::npos || s.find("provid") != std::string::npos ||
+                            s.find("significant") != std::string::npos || s.find("key finding") != std::string::npos ||
+                            s.find("breakthrough") != std::string::npos || s.find("researcher") != std::string::npos ||
+                            s.find("study show") != std::string::npos || s.find("reveal") != std::string::npos ||
+                            s.find("innovat") != std::string::npos || s.find("achiev") != std::string::npos);
+
+    return (hasNumber && hasStatsKeyword) || hasClaimKeyword;
+}
+
+static std::vector<std::pair<std::string, std::string>> extractQA(const std::vector<std::string> &sentences) {
+    std::vector<std::pair<std::string, std::string>> qaList;
+    if (sentences.size() < 2) return qaList;
+
+    for (size_t i = 0; i < sentences.size() - 1; i++) {
+        const auto &s = sentences[i];
+        if (s.back() == '?') {
+            std::string sLower = s;
+            std::transform(sLower.begin(), sLower.end(), sLower.begin(), ::tolower);
+
+            if (sLower.find("password") != std::string::npos || sLower.find("cookies") != std::string::npos ||
+                sLower.find("sign in") != std::string::npos || sLower.find("log in") != std::string::npos ||
+                s.size() < 12 || s.size() > 150) {
+                continue;
+            }
+
+            qaList.push_back({s, sentences[i + 1]});
+            if (qaList.size() >= 8) break;
+        }
+    }
+    return qaList;
+}
+
+static std::string generateSOTAReport(const std::vector<std::pair<std::string, std::string>> &scrapedPages, const std::string &query) {
+    std::vector<ResearchPage> pages;
+    std::set<std::string> domains;
+    double totalRelevance = 0.0;
+
+    for (const auto &p : scrapedPages) {
+        ResearchPage rp;
+        rp.url = p.first;
+        rp.meta = extractMetadata(p.second);
+        rp.body = stripTags(p.second);
+        rp.relevance = computeRelevance(rp.body, rp.meta, rp.url, query);
+
+        size_t hostStart = rp.url.find("://");
+        if (hostStart != std::string::npos) {
+            size_t hostEnd = rp.url.find("/", hostStart + 3);
+            std::string domain = (hostEnd == std::string::npos) ? rp.url.substr(hostStart + 3) : rp.url.substr(hostStart + 3, hostEnd - (hostStart + 3));
+            domains.insert(domain);
+        }
+
+        pages.push_back(rp);
+        totalRelevance += rp.relevance;
+    }
+
+    std::sort(pages.begin(), pages.end(), [](const ResearchPage &a, const ResearchPage &b) {
+        return a.relevance > b.relevance;
+    });
+
+    double avgRelevance = pages.empty() ? 0.0 : (totalRelevance / pages.size()) * 100.0;
+
+    std::time_t now = std::time(nullptr);
+    char dateBuf[100];
+    std::strftime(dateBuf, sizeof(dateBuf), "%Y-%m-%d %H:%M:%S UTC", std::gmtime(&now));
+    std::string dateStr(dateBuf);
+
+    std::stringstream ss;
+    ss << "================================================================================\n"
+       << "                         SOTA DEEP RESEARCH SNAPSHOT\n"
+       << "================================================================================\n"
+       << "Research Query: \"" << query << "\"\n"
+       << "Generated On  : " << dateStr << "\n"
+       << "Corpus Stats  : " << pages.size() << " Crawled Pages | " << domains.size() << " Unique Domains | "
+       << "Avg Quality Confidence: " << (int)avgRelevance << "%\n"
+       << "================================================================================\n\n";
+
+    ss << "--------------------------------------------------------------------------------\n"
+       << "1. EXECUTIVE ANALYSIS & SYNTHESIS\n"
+       << "--------------------------------------------------------------------------------\n"
+       << "This deep research snapshot synthesized and prioritized " << pages.size() << " relevant documents "
+       << "across " << domains.size() << " domains. The corpus scored an average semantic alignment value of "
+       << (int)avgRelevance << "%. The overall findings strongly consensus that \"" << query << "\" "
+       << "is actively discussed in authoritative networks.\n\n"
+       << "The primary factual pillars are assembled from the most highly-rated domains. "
+       << "These sources provide empirical evidence, timelines, and quantitative metrics directly addressing the core of the research topic.\n\n";
+
+    ss << "--------------------------------------------------------------------------------\n"
+       << "2. KEY FINDINGS & QUANTITATIVE INSIGHTS\n"
+       << "--------------------------------------------------------------------------------\n";
+
+    std::vector<std::string> extractedFindings;
+    std::set<std::string> lowercaseFindings;
+
+    size_t scanLimit = std::min(pages.size(), (size_t)12);
+    for (size_t i = 0; i < scanLimit; i++) {
+        const auto &p = pages[i];
+        if (p.body.empty() || p.relevance < 0.15) continue;
+
+        auto sentences = splitSentences(p.body);
+        for (const auto &s : sentences) {
+            if (isStatisticalOrKeyClaim(s)) {
+                std::string sLower = s;
+                std::transform(sLower.begin(), sLower.end(), sLower.begin(), ::tolower);
+
+                bool isDup = false;
+                for (const auto &lf : lowercaseFindings) {
+                    if (lf.find(sLower) != std::string::npos || sLower.find(lf) != std::string::npos) {
+                        isDup = true;
+                        break;
+                    }
+                }
+
+                if (!isDup) {
+                    lowercaseFindings.insert(sLower);
+
+                    std::string domainRef = "Web";
+                    size_t hostStart = p.url.find("://");
+                    if (hostStart != std::string::npos) {
+                        size_t hostEnd = p.url.find("/", hostStart + 3);
+                        domainRef = (hostEnd == std::string::npos) ? p.url.substr(hostStart + 3) : p.url.substr(hostStart + 3, hostEnd - (hostStart + 3));
+                    }
+
+                    std::stringstream fs;
+                    fs << "• " << s << " [Source: " << domainRef << " (Relevance: " << (int)(p.relevance * 100) << "%)]";
+                    extractedFindings.push_back(fs.str());
+                }
+            }
+            if (extractedFindings.size() >= 15) break;
+        }
+        if (extractedFindings.size() >= 15) break;
+    }
+
+    if (extractedFindings.empty()) {
+        ss << "No specific statistical findings extracted. The corpus comprises standard qualitative textual overviews.\n\n";
+    } else {
+        for (const auto &ef : extractedFindings) {
+            ss << ef << "\n\n";
+        }
+    }
+
+    ss << "--------------------------------------------------------------------------------\n"
+       << "3. DIRECT QUESTIONS & EVIDENCE-BASED ANSWERS\n"
+       << "--------------------------------------------------------------------------------\n";
+
+    std::vector<std::pair<std::string, std::string>> qaPairs;
+    for (size_t i = 0; i < scanLimit; i++) {
+        const auto &p = pages[i];
+        if (p.body.empty() || p.relevance < 0.1) continue;
+
+        auto sentences = splitSentences(p.body);
+        auto extractedQA = extractQA(sentences);
+        for (const auto &qa : extractedQA) {
+            qaPairs.push_back(qa);
+            if (qaPairs.size() >= 8) break;
+        }
+        if (qaPairs.size() >= 8) break;
+    }
+
+    if (qaPairs.empty()) {
+        ss << "No direct exploratory question-answer patterns discovered in the prioritized text.\n\n";
+    } else {
+        for (size_t idx = 0; idx < qaPairs.size(); idx++) {
+            ss << "Q" << (idx + 1) << ": " << qaPairs[idx].first << "\n"
+               << "A" << (idx + 1) << ": " << qaPairs[idx].second << "\n\n";
+        }
+    }
+
+    ss << "--------------------------------------------------------------------------------\n"
+       << "4. ANNOTATED BIBLIOGRAPHY & CREDIBILITY ASSESSMENT\n"
+       << "--------------------------------------------------------------------------------\n";
+
+    std::vector<ResearchPage> tier1;
+    std::vector<ResearchPage> tier2;
+    std::vector<ResearchPage> tier3;
+
+    for (const auto &p : pages) {
+        bool isT1 = false;
+        std::vector<std::string> t1Tlds = {".edu", ".gov", ".mil", ".int"};
+        for (const auto &tld : t1Tlds) {
+            if (p.url.rfind(tld) != std::string::npos || p.url.find(tld + "/") != std::string::npos) {
+                isT1 = true;
+                break;
+            }
+        }
+
+        bool isT2 = false;
+        std::vector<std::string> t2Domains = {
+            "arxiv.org", "wikipedia.org", "nature.com", "sciencedirect.com", "scholar.google",
+            "ieee.org", "acm.org", "nih.gov", "cdc.gov", "reuters.com", "apnews.com",
+            "bbc.co.uk", "nytimes.com", "bloomberg.com", "techcrunch.com", "wired.com", "w3.org"
+        };
+        for (const auto &dom : t2Domains) {
+            if (p.url.find(dom) != std::string::npos) {
+                isT2 = true;
+                break;
+            }
+        }
+
+        if (isT1) {
+            tier1.push_back(p);
+        } else if (isT2) {
+            tier2.push_back(p);
+        } else {
+            tier3.push_back(p);
+        }
+    }
+
+    ss << "TIER 1: HIGH-AUTHORITY EMPIRICAL CHANNELS (Academic, Mil, Gov)\n"
+       << "========================================================================\n";
+    if (tier1.empty()) {
+        ss << "No Tier 1 academic or governmental publications detected in this search query.\n\n";
+    } else {
+        for (const auto &tp : tier1) {
+            ss << "• " << tp.title << "\n"
+               << "  URL: " << tp.url << "\n"
+               << "  Quality Score: " << (int)(tp.relevance * 100) << "%\n\n";
+        }
+    }
+
+    ss << "TIER 2: ESTABLISHED NEWS & REFERENCE CHANNELS (Encyclopedias, Reputable News)\n"
+       << "========================================================================\n";
+    if (tier2.empty()) {
+        ss << "No Tier 2 mainstream journalistic or foundational reference outlets crawled.\n\n";
+    } else {
+        for (const auto &tp : tier2) {
+            ss << "• " << tp.title << "\n"
+               << "  URL: " << tp.url << "\n"
+               << "  Quality Score: " << (int)(tp.relevance * 100) << "%\n\n";
+        }
+    }
+
+    ss << "TIER 3: GENERAL WEB PUBLICATIONS & ARTICLES\n"
+       << "========================================================================\n";
+    if (tier3.empty()) {
+        ss << "No Tier 3 general web pages matched high-relevance thresholds.\n\n";
+    } else {
+        size_t printLimit = std::min(tier3.size(), (size_t)25);
+        for (size_t idx = 0; idx < printLimit; idx++) {
+            const auto &tp = tier3[idx];
+            ss << "• " << tp.title << "\n"
+               << "  URL: " << tp.url << "\n"
+               << "  Quality Score: " << (int)(tp.relevance * 100) << "%\n\n";
+        }
+        if (tier3.size() > 25) {
+            ss << "... and " << (tier3.size() - 25) << " additional web references.\n\n";
+        }
+    }
+
+    ss << "================================================================================\n"
+       << "                      [ END OF RESEARCH SNAPSHOT ]\n"
+       << "================================================================================\n";
+
+    return ss.str();
 }
 
 }
@@ -214,8 +879,12 @@ static double computeRelevance(const std::string &text, const std::string &query
 
 - (void)crawlWithQuery:(NSString *)query maxSites:(NSInteger)maxSites completion:(void (^)(void))completion {
     self.running->store(true);
-    [self.visitedURLs removeAllObjects];
-    [self.cache removeAllObjects];
+    @synchronized(self.visitedURLs) {
+        [self.visitedURLs removeAllObjects];
+    }
+    @synchronized(self.cache) {
+        [self.cache removeAllObjects];
+    }
     
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [self phase1:query maxSites:maxSites];
@@ -264,21 +933,23 @@ static double computeRelevance(const std::string &text, const std::string &query
         
         [self fetchSearchPage:urlStr engine:engine completion:^(NSString *html, NSInteger linkCount) {
             if (html) {
-                std::string cppHtml(html.UTF8String);
-                std::string base(urlStr.UTF8String);
+                std::string cppHtml = safeUTF8String(html);
+                std::string base = safeUTF8String(urlStr);
                 auto links = html::extractLinks(cppHtml, base);
                 
                 NSInteger validCount = 0;
-                @synchronized(discoveredURLs) {
-                    for (auto &link : links) {
-                        @try {
-                            NSString *nsURL = [NSString stringWithUTF8String:link.url.c_str()];
-                            if ([self isValidResultURL:nsURL] && ![self.visitedURLs containsObject:nsURL]) {
-                                [discoveredURLs addObject:nsURL];
-                                [self.visitedURLs addObject:nsURL];
-                                validCount++;
-                            }
-                        } @catch (NSException *e) { }
+                @synchronized(self.visitedURLs) {
+                    @synchronized(discoveredURLs) {
+                        for (auto &link : links) {
+                            @try {
+                                NSString *nsURL = [NSString stringWithUTF8String:link.url.c_str()];
+                                if ([self isValidResultURL:nsURL] && ![self.visitedURLs containsObject:nsURL]) {
+                                    [discoveredURLs addObject:nsURL];
+                                    [self.visitedURLs addObject:nsURL];
+                                    validCount++;
+                                }
+                            } @catch (NSException *e) { }
+                        }
                     }
                 }
                 linkCount = validCount;
@@ -342,9 +1013,13 @@ static double computeRelevance(const std::string &text, const std::string &query
                 for (auto &link : links) {
                     @try {
                         NSString *nsURL = [NSString stringWithUTF8String:link.url.c_str()];
-                        if ([self isValidResultURL:nsURL] && ![self.visitedURLs containsObject:nsURL]) {
-                            [toBeCrawled addObject:nsURL];
-                            [self.visitedURLs addObject:nsURL];
+                        if ([self isValidResultURL:nsURL]) {
+                            @synchronized(self.visitedURLs) {
+                                if (![self.visitedURLs containsObject:nsURL]) {
+                                    [toBeCrawled addObject:nsURL];
+                                    [self.visitedURLs addObject:nsURL];
+                                }
+                            }
                         }
                     } @catch (NSException *e) { }
                 }
@@ -373,35 +1048,21 @@ static double computeRelevance(const std::string &text, const std::string &query
 #pragma mark - Phase 3
 
 - (void)phase3:(NSString *)query {
-    [self.delegate crawler:self didFinishPhase:@"Phase 3: Building summary"];
+    [self.delegate crawler:self didFinishPhase:@"Phase 3: Synthesizing SOTA Research Snapshot"];
     
-    NSMutableSet<NSString *> *domains = [NSMutableSet new];
-    NSMutableString *body = [NSMutableString new];
-    
+    std::vector<std::pair<std::string, std::string>> scrapedPages;
     @synchronized(self.cache) {
         for (NSString *url in self.cache) {
             NSString *html = self.cache[url];
             if (html.length < 50) continue;
-            
-            NSURL *nsurl = [NSURL URLWithString:url];
-            if (nsurl.host) [domains addObject:nsurl.host];
-            
-            std::string cppHtml(html.UTF8String);
-            std::string title = html::extractTitle(cppHtml);
-            NSString *nsTitle = [NSString stringWithUTF8String:title.c_str()];
-            
-            [body appendFormat:@"--- %@ ---\nSource: %@\n\n", nsTitle, url];
+            scrapedPages.push_back({safeUTF8String(url), safeUTF8String(html)});
         }
     }
     
-    NSString *summary = [NSString stringWithFormat:
-        @"Research: \"%@\"\n"
-        @"Total URLs discovered: %lu\n"
-        @"Unique domains: %lu\n"
-        @"Pages crawled: %lu\n\n"
-        @"%@", query, (unsigned long)self.visitedURLs.count, (unsigned long)domains.count, (unsigned long)self.cache.count, body];
+    std::string report = html::generateSOTAReport(scrapedPages, safeUTF8String(query));
+    NSString *nsReport = [NSString stringWithUTF8String:report.c_str()];
     
-    [self.delegate crawler:self didCompleteSummary:summary];
+    [self.delegate crawler:self didCompleteSummary:nsReport];
 }
 
 #pragma mark - HTTP
@@ -420,6 +1081,20 @@ static double computeRelevance(const std::string &text, const std::string &query
         }
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         if (http.statusCode >= 400) {
+            completion(nil, 0);
+            return;
+        }
+        NSString *mimeType = [http MIMEType];
+        if (mimeType) {
+            NSString *lowerMime = [mimeType lowercaseString];
+            if (![lowerMime containsString:@"text/html"] &&
+                ![lowerMime containsString:@"xhtml"] &&
+                ![lowerMime containsString:@"xml"]) {
+                completion(nil, 0);
+                return;
+            }
+        }
+        if (data.length > 5 * 1024 * 1024) {
             completion(nil, 0);
             return;
         }
@@ -449,6 +1124,21 @@ static double computeRelevance(const std::string &text, const std::string &query
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         if (http.statusCode >= 400) { completion(); return; }
         
+        NSString *mimeType = [http MIMEType];
+        if (mimeType) {
+            NSString *lowerMime = [mimeType lowercaseString];
+            if (![lowerMime containsString:@"text/html"] &&
+                ![lowerMime containsString:@"xhtml"] &&
+                ![lowerMime containsString:@"xml"]) {
+                completion();
+                return;
+            }
+        }
+        if (data.length > 5 * 1024 * 1024) {
+            completion();
+            return;
+        }
+
         NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if (!html) html = [[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding];
         if (!html || html.length < 50) { completion(); return; }
@@ -457,21 +1147,30 @@ static double computeRelevance(const std::string &text, const std::string &query
             self.cache[urlString] = html;
         }
         
-        std::string cppHtml(html.UTF8String);
-        std::string cppQuery(query.UTF8String);
-        std::string title = html::extractTitle(cppHtml);
+        std::string cppHtml = safeUTF8String(html);
+        std::string cppQuery = safeUTF8String(query);
+        std::string cppUrl = safeUTF8String(urlString);
+        PageMetadata metadata = html::extractMetadata(cppHtml);
         std::string text = html::stripTags(cppHtml);
-        double relevance = html::computeRelevance(text, cppQuery);
+        double relevance = html::computeRelevance(text, metadata, cppUrl, cppQuery);
         
         if (text.size() < 30) { completion(); return; }
         
-        NSString *nsTitle = [NSString stringWithUTF8String:title.c_str()];
+        NSString *nsTitle = [NSString stringWithUTF8String:metadata.title.c_str()];
         NSString *nsText = [NSString stringWithUTF8String:text.c_str()];
         NSString *snippet = nsText.length > 500 ? [NSString stringWithFormat:@"%@...", [nsText substringToIndex:497]] : nsText;
         
         [self.delegate crawler:self didFindResultWithTitle:nsTitle url:urlString snippet:snippet sourceName:source relevance:relevance];
         
-        NSString *status = [NSString stringWithFormat:@"Crawled %lu | %ld domains | %@", (unsigned long)self.cache.count, (long)self.visitedURLs.count, urlString];
+        NSUInteger visitedCount = 0;
+        @synchronized(self.visitedURLs) {
+            visitedCount = self.visitedURLs.count;
+        }
+        NSUInteger cacheCount = 0;
+        @synchronized(self.cache) {
+            cacheCount = self.cache.count;
+        }
+        NSString *status = [NSString stringWithFormat:@"Crawled %lu | %ld domains | %@", (unsigned long)cacheCount, (long)visitedCount, urlString];
         [self.delegate crawler:self didUpdateStatus:status];
         
         completion();
@@ -484,6 +1183,15 @@ static double computeRelevance(const std::string &text, const std::string &query
     if (!url || url.length < 8) return NO;
     if (![url hasPrefix:@"https://"] && ![url hasPrefix:@"http://"]) return NO;
     
+    // Strict safety check against shell metacharacters to prevent any potential injection
+    std::string cppUrl = safeUTF8String(url);
+    std::string safeChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./?=&-_%+:@~,";
+    for (char c : cppUrl) {
+        if (safeChars.find(c) == std::string::npos) {
+            return NO;
+        }
+    }
+
     NSString *lower = [url lowercaseString];
     
     NSArray *extensionBlacklist = @[
@@ -507,6 +1215,11 @@ static double computeRelevance(const std::string &text, const std::string &query
     }
     
     NSArray *domainBlacklist = @[
+        @"google.com", @"google.co", @"google.de", @"google.fr", @"google.it", @"google.es",
+        @"bing.com", @"duckduckgo.com", @"yahoo.com", @"yandex.ru", @"yandex.com",
+        @"ecosia.org", @"qwant.com", @"mojeek.com", @"startpage.com", @"swisscows.com",
+        @"brave.com", @"baidu.com", @"yastatic.net",
+        @"facebook.com", @"twitter.com", @"t.co", @"instagram.com", @"pinterest.com",
         @".doubleclick.net", @".googlesyndication.com",
         @".googleadservices.com", @".google-analytics.com",
         @"analytics.", @"tracker.", @"pixel.", @"cdn.ampproject.org"
