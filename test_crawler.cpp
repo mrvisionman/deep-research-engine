@@ -334,6 +334,47 @@ static std::vector<Link> extractLinks(const std::string &html, const std::string
     return links;
 }
 
+static std::vector<Link> extractSearchEngineResults(const std::string &html, const std::string &engineName, const std::string &baseUrl) {
+    std::vector<Link> rawLinks = extractLinks(html, baseUrl);
+    std::vector<Link> results;
+
+    std::string lowerEngine = engineName;
+    std::transform(lowerEngine.begin(), lowerEngine.end(), lowerEngine.begin(), ::tolower);
+
+    for (const auto &link : rawLinks) {
+        std::string url = link.url;
+        std::string lowerUrl = url;
+        std::transform(lowerUrl.begin(), lowerUrl.end(), lowerUrl.begin(), ::tolower);
+
+        bool isSelfDomain = false;
+        std::vector<std::string> engineDomains = {
+            "google.", "bing.com", "duckduckgo.com", "yahoo.com", "yandex.",
+            "ecosia.org", "qwant.com", "mojeek.com", "startpage.com", "swisscows.com",
+            "brave.com", "baidu.com", "yastatic.net"
+        };
+        for (const auto &dom : engineDomains) {
+            if (lowerUrl.find(dom) != std::string::npos) {
+                isSelfDomain = true;
+                break;
+            }
+        }
+
+        if (isSelfDomain) continue;
+
+        if (lowerUrl.find("/privacy") != std::string::npos ||
+            lowerUrl.find("/terms") != std::string::npos ||
+            lowerUrl.find("/help") != std::string::npos ||
+            lowerUrl.find("/about") != std::string::npos ||
+            lowerUrl.find("/settings") != std::string::npos ||
+            lowerUrl.find("/feedback") != std::string::npos) {
+            continue;
+        }
+
+        results.push_back({url, link.text});
+    }
+    return results;
+}
+
 static std::string normalizeTerm(const std::string &t) {
     std::string clean;
     for (char c : t) {
@@ -821,6 +862,18 @@ int main() {
     std::cout << "Unwrapped URL: " << unwrapped << "\n";
     assert(unwrapped == "https://example.com/foo?bar=1&baz=2");
     std::cout << "[PASS] Redirect unwrapping test\n";
+
+    // 2b. Test Per-Engine Result Extraction
+    std::string googleSearchHtml =
+        "<html><body>"
+        "<a href=\"/url?q=https%3A%2F%2Fexample.com%2Ftarget-page&sa=U\">Result Link</a>"
+        "<a href=\"https://www.google.com/privacy\">Privacy Link</a>"
+        "<a href=\"https://www.google.com/search?q=test\">Refinement Link</a>"
+        "</body></html>";
+    auto googleResults = html::extractSearchEngineResults(googleSearchHtml, "Google", "https://google.com/search?q=test");
+    assert(googleResults.size() == 1);
+    assert(googleResults[0].url == "https://example.com/target-page");
+    std::cout << "[PASS] Per-Engine Result Extraction test\n";
 
     // 3. Test Metadata Extraction
     std::string sampleHtml =

@@ -385,6 +385,47 @@ static std::string normalizeTerm(const std::string &t) {
     return clean;
 }
 
+static std::vector<Link> extractSearchEngineResults(const std::string &html, const std::string &engineName, const std::string &baseUrl) {
+    std::vector<Link> rawLinks = extractLinks(html, baseUrl);
+    std::vector<Link> results;
+
+    std::string lowerEngine = engineName;
+    std::transform(lowerEngine.begin(), lowerEngine.end(), lowerEngine.begin(), ::tolower);
+
+    for (const auto &link : rawLinks) {
+        std::string url = link.url;
+        std::string lowerUrl = url;
+        std::transform(lowerUrl.begin(), lowerUrl.end(), lowerUrl.begin(), ::tolower);
+
+        bool isSelfDomain = false;
+        std::vector<std::string> engineDomains = {
+            "google.", "bing.com", "duckduckgo.com", "yahoo.com", "yandex.",
+            "ecosia.org", "qwant.com", "mojeek.com", "startpage.com", "swisscows.com",
+            "brave.com", "baidu.com", "yastatic.net"
+        };
+        for (const auto &dom : engineDomains) {
+            if (lowerUrl.find(dom) != std::string::npos) {
+                isSelfDomain = true;
+                break;
+            }
+        }
+
+        if (isSelfDomain) continue;
+
+        if (lowerUrl.find("/privacy") != std::string::npos ||
+            lowerUrl.find("/terms") != std::string::npos ||
+            lowerUrl.find("/help") != std::string::npos ||
+            lowerUrl.find("/about") != std::string::npos ||
+            lowerUrl.find("/settings") != std::string::npos ||
+            lowerUrl.find("/feedback") != std::string::npos) {
+            continue;
+        }
+
+        results.push_back({url, link.text});
+    }
+    return results;
+}
+
 static double computeRelevance(const std::string &text, const PageMetadata &meta, const std::string &url, const std::string &query) {
     std::string lowerText = text;
     std::string lowerQuery = query;
@@ -939,7 +980,8 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
             if (html) {
                 std::string cppHtml = safeUTF8String(html);
                 std::string base = safeUTF8String(urlStr);
-                auto links = html::extractLinks(cppHtml, base);
+                std::string cppEngine = safeUTF8String(engine);
+                auto links = html::extractSearchEngineResults(cppHtml, cppEngine, base);
                 
                 NSInteger validCount = 0;
                 @synchronized(self.visitedURLs) {

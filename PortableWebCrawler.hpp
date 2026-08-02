@@ -359,6 +359,47 @@ static std::vector<Link> extractLinks(const std::string &html, const std::string
     return links;
 }
 
+static std::vector<Link> extractSearchEngineResults(const std::string &html, const std::string &engineName, const std::string &baseUrl) {
+    std::vector<Link> rawLinks = extractLinks(html, baseUrl);
+    std::vector<Link> results;
+
+    std::string lowerEngine = engineName;
+    std::transform(lowerEngine.begin(), lowerEngine.end(), lowerEngine.begin(), ::tolower);
+
+    for (const auto &link : rawLinks) {
+        std::string url = link.url;
+        std::string lowerUrl = url;
+        std::transform(lowerUrl.begin(), lowerUrl.end(), lowerUrl.begin(), ::tolower);
+
+        bool isSelfDomain = false;
+        std::vector<std::string> engineDomains = {
+            "google.", "bing.com", "duckduckgo.com", "yahoo.com", "yandex.",
+            "ecosia.org", "qwant.com", "mojeek.com", "startpage.com", "swisscows.com",
+            "brave.com", "baidu.com", "yastatic.net"
+        };
+        for (const auto &dom : engineDomains) {
+            if (lowerUrl.find(dom) != std::string::npos) {
+                isSelfDomain = true;
+                break;
+            }
+        }
+
+        if (isSelfDomain) continue;
+
+        if (lowerUrl.find("/privacy") != std::string::npos ||
+            lowerUrl.find("/terms") != std::string::npos ||
+            lowerUrl.find("/help") != std::string::npos ||
+            lowerUrl.find("/about") != std::string::npos ||
+            lowerUrl.find("/settings") != std::string::npos ||
+            lowerUrl.find("/feedback") != std::string::npos) {
+            continue;
+        }
+
+        results.push_back({url, link.text});
+    }
+    return results;
+}
+
 static std::string normalizeTerm(const std::string &t) {
     std::string clean;
     for (char c : t) {
@@ -852,7 +893,7 @@ public:
         unsigned int seed = (unsigned int)std::time(nullptr) + (unsigned int)std::hash<std::string>{}(url);
         std::string ua = uas[seed % uas.size()];
 
-        std::string cmd = "curl -s -L -m " + std::to_string(timeoutSeconds) + " --max-filesize 5242880 "
+        std::string cmd = "curl -s -L --compressed -b \"\" -m " + std::to_string(timeoutSeconds) + " --max-filesize 5242880 "
                           "-H \"User-Agent: " + ua + "\" "
                           "-H \"Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8\" "
                           "-H \"Accept-Language: en-US,en;q=0.9\" "
@@ -968,7 +1009,7 @@ public:
                 std::string html = fetchUrl(searchUrl);
                 if (html.empty()) return;
 
-                auto links = html::extractLinks(html, searchUrl);
+                auto links = html::extractSearchEngineResults(html, name, searchUrl);
                 size_t validCount = 0;
                 {
                     std::lock_guard<std::mutex> lock(discMutex);
