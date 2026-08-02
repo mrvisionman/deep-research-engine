@@ -665,6 +665,53 @@ static std::vector<std::pair<std::string, std::string>> extractQA(const std::vec
     return qaList;
 }
 
+static double computeJaccardSimilarity(const std::string &s1, const std::string &s2) {
+    auto getShingles = [](const std::string &s) {
+        std::string cleaned;
+        for (char c : s) {
+            if (std::isalnum((unsigned char)c) || std::isspace((unsigned char)c)) {
+                cleaned += std::tolower((unsigned char)c);
+            }
+        }
+        std::istringstream iss(cleaned);
+        std::vector<std::string> words;
+        std::string w;
+        while (iss >> w) {
+            if (w.size() > 1 && w != "the" && w != "and" && w != "for" && w != "with") {
+                words.push_back(w);
+            }
+        }
+
+        std::set<std::string> shingles;
+        if (words.size() < 2) {
+            for (const auto &word : words) shingles.insert(word);
+            return shingles;
+        }
+
+        for (size_t i = 0; i < words.size() - 1; i++) {
+            shingles.insert(words[i] + " " + words[i+1]);
+        }
+        return shingles;
+    };
+
+    auto shingles1 = getShingles(s1);
+    auto shingles2 = getShingles(s2);
+
+    if (shingles1.empty() || shingles2.empty()) return 0.0;
+
+    size_t intersectionSize = 0;
+    for (const auto &sh : shingles1) {
+        if (shingles2.find(sh) != shingles2.end()) {
+            intersectionSize++;
+        }
+    }
+
+    size_t unionSize = shingles1.size() + shingles2.size() - intersectionSize;
+    if (unionSize == 0) return 0.0;
+
+    return (double)intersectionSize / unionSize;
+}
+
 static std::string generateSOTAReport(const std::vector<std::pair<std::string, std::string>> &scrapedPages, const std::string &query) {
     std::vector<ResearchPage> pages;
     std::set<std::string> domains;
@@ -724,7 +771,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
        << "--------------------------------------------------------------------------------\n";
 
     std::vector<std::string> extractedFindings;
-    std::set<std::string> lowercaseFindings;
+    std::vector<std::string> rawClaimsList;
 
     size_t scanLimit = std::min(pages.size(), (size_t)12);
     for (size_t i = 0; i < scanLimit; i++) {
@@ -734,19 +781,16 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         auto sentences = splitSentences(p.body);
         for (const auto &s : sentences) {
             if (isStatisticalOrKeyClaim(s)) {
-                std::string sLower = s;
-                std::transform(sLower.begin(), sLower.end(), sLower.begin(), ::tolower);
-
                 bool isDup = false;
-                for (const auto &lf : lowercaseFindings) {
-                    if (lf.find(sLower) != std::string::npos || sLower.find(lf) != std::string::npos) {
+                for (const auto &rf : rawClaimsList) {
+                    if (computeJaccardSimilarity(s, rf) > 0.45) {
                         isDup = true;
                         break;
                     }
                 }
 
                 if (!isDup) {
-                    lowercaseFindings.insert(sLower);
+                    rawClaimsList.push_back(s);
 
                     std::string domainRef = "Web";
                     size_t hostStart = p.url.find("://");
@@ -896,6 +940,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *cache;
 @property (nonatomic, strong) NSMutableSet<NSString *> *visitedURLs;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *domainCounts;
 @property (nonatomic, assign) std::atomic_bool *running;
 @end
 
@@ -929,6 +974,9 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
     }
     @synchronized(self.cache) {
         [self.cache removeAllObjects];
+    }
+    @synchronized(self) {
+        self.domainCounts = [NSMutableDictionary new];
     }
     
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1018,14 +1066,29 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
 - (void)phase1b:(NSArray<NSString *> *)urls query:(NSString *)query limit:(NSInteger)limit {
     [self.delegate crawler:self didFinishPhase:@"Phase 1b: Crawling search results"];
     
-    dispatch_group_t fetchGroup = dispatch_group_create();
-    NSInteger batchLimit = MIN(limit, urls.count);
+    NSMutableArray<NSString *> *targetURLs = [NSMutableArray new];
+    @synchronized(self) {
+        for (NSString *url in urls) {
+            NSURL *nsurl = [NSURL URLWithString:url];
+            NSString *host = nsurl.host ? [nsurl.host lowercaseString] : @"";
+
+            NSNumber *count = self.domainCounts[host] ?: @0;
+            if (count.integerValue < 5) {
+                self.domainCounts[host] = @(count.integerValue + 1);
+                [targetURLs addObject:url];
+                if (targetURLs.count >= limit) {
+                    break;
+                }
+            }
+        }
+    }
     
+    dispatch_group_t fetchGroup = dispatch_group_create();
     NSInteger batchSize = 8;
-    for (NSInteger i = 0; i < batchLimit; i++) {
+    for (NSInteger i = 0; i < targetURLs.count; i++) {
         if (!self.running->load()) break;
         
-        NSString *url = urls[i];
+        NSString *url = targetURLs[i];
         dispatch_group_enter(fetchGroup);
         [self fetchAndExtract:url source:@"Search" referer:nil query:query completion:^{
             dispatch_group_leave(fetchGroup);
@@ -1073,7 +1136,25 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         }
     }
     
-    NSInteger secondPass = MIN(toBeCrawled.count, (long)(maxResults / 3));
+    NSMutableArray<NSString *> *deepTargetURLs = [NSMutableArray new];
+    NSInteger limit = maxResults / 3;
+    @synchronized(self) {
+        for (NSString *url in toBeCrawled) {
+            NSURL *nsurl = [NSURL URLWithString:url];
+            NSString *host = nsurl.host ? [nsurl.host lowercaseString] : @"";
+
+            NSNumber *count = self.domainCounts[host] ?: @0;
+            if (count.integerValue < 5) {
+                self.domainCounts[host] = @(count.integerValue + 1);
+                [deepTargetURLs addObject:url];
+                if (deepTargetURLs.count >= limit) {
+                    break;
+                }
+            }
+        }
+    }
+
+    NSInteger secondPass = deepTargetURLs.count;
     if (secondPass > 0) {
         NSString *msg = [NSString stringWithFormat:@"Deep crawling %ld additional pages...", (long)secondPass];
         [self.delegate crawler:self didUpdateStatus:msg];
@@ -1081,7 +1162,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         dispatch_group_t deepGroup = dispatch_group_create();
         for (NSInteger i = 0; i < secondPass; i++) {
             if (!self.running->load()) break;
-            NSString *url = toBeCrawled[i];
+            NSString *url = deepTargetURLs[i];
             dispatch_group_enter(deepGroup);
             [self fetchAndExtract:url source:@"Deep Crawl" referer:nil query:query completion:^{
                 dispatch_group_leave(deepGroup);

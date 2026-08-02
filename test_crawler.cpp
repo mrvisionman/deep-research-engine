@@ -624,6 +624,53 @@ static std::vector<std::pair<std::string, std::string>> extractQA(const std::vec
     return qaList;
 }
 
+static double computeJaccardSimilarity(const std::string &s1, const std::string &s2) {
+    auto getShingles = [](const std::string &s) {
+        std::string cleaned;
+        for (char c : s) {
+            if (std::isalnum((unsigned char)c) || std::isspace((unsigned char)c)) {
+                cleaned += std::tolower((unsigned char)c);
+            }
+        }
+        std::istringstream iss(cleaned);
+        std::vector<std::string> words;
+        std::string w;
+        while (iss >> w) {
+            if (w.size() > 1 && w != "the" && w != "and" && w != "for" && w != "with") {
+                words.push_back(w);
+            }
+        }
+
+        std::set<std::string> shingles;
+        if (words.size() < 2) {
+            for (const auto &word : words) shingles.insert(word);
+            return shingles;
+        }
+
+        for (size_t i = 0; i < words.size() - 1; i++) {
+            shingles.insert(words[i] + " " + words[i+1]);
+        }
+        return shingles;
+    };
+
+    auto shingles1 = getShingles(s1);
+    auto shingles2 = getShingles(s2);
+
+    if (shingles1.empty() || shingles2.empty()) return 0.0;
+
+    size_t intersectionSize = 0;
+    for (const auto &sh : shingles1) {
+        if (shingles2.find(sh) != shingles2.end()) {
+            intersectionSize++;
+        }
+    }
+
+    size_t unionSize = shingles1.size() + shingles2.size() - intersectionSize;
+    if (unionSize == 0) return 0.0;
+
+    return (double)intersectionSize / unionSize;
+}
+
 static std::string generateSOTAReport(const std::vector<std::pair<std::string, std::string>> &scrapedPages, const std::string &query) {
     std::vector<ResearchPage> pages;
     std::set<std::string> domains;
@@ -683,7 +730,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
        << "--------------------------------------------------------------------------------\n";
 
     std::vector<std::string> extractedFindings;
-    std::set<std::string> lowercaseFindings;
+    std::vector<std::string> rawClaimsList;
 
     size_t scanLimit = std::min(pages.size(), (size_t)12);
     for (size_t i = 0; i < scanLimit; i++) {
@@ -693,19 +740,16 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         auto sentences = splitSentences(p.body);
         for (const auto &s : sentences) {
             if (isStatisticalOrKeyClaim(s)) {
-                std::string sLower = s;
-                std::transform(sLower.begin(), sLower.end(), sLower.begin(), ::tolower);
-
                 bool isDup = false;
-                for (const auto &lf : lowercaseFindings) {
-                    if (lf.find(sLower) != std::string::npos || sLower.find(lf) != std::string::npos) {
+                for (const auto &rf : rawClaimsList) {
+                    if (computeJaccardSimilarity(s, rf) > 0.45) {
                         isDup = true;
                         break;
                     }
                 }
 
                 if (!isDup) {
-                    lowercaseFindings.insert(sLower);
+                    rawClaimsList.push_back(s);
 
                     std::string domainRef = "Web";
                     size_t hostStart = p.url.find("://");
@@ -967,6 +1011,19 @@ int main() {
     std::cout << "Punctuated Query Relevance: " << punctuatedRel << "\n";
     assert(punctuatedRel > 0.5); // Punctuated terms should still match clean text
     std::cout << "[PASS] Adversarial query punctuation normalization test\n";
+
+    // 12. Test Jaccard Shingle-based Near-Duplicate Sentence Detection
+    std::string sent1 = "The researchers reported a 45% increase in quantum coherence under stable lab conditions.";
+    std::string sent2 = "Under stable lab conditions, the researchers reported a 45% increase in quantum coherence.";
+    std::string sent3 = "This is a completely unrelated claim about space telescopes detecting gravitational waves.";
+
+    double sim12 = html::computeJaccardSimilarity(sent1, sent2);
+    double sim13 = html::computeJaccardSimilarity(sent1, sent3);
+    std::cout << "Similarity (identical but reordered): " << sim12 << "\n";
+    std::cout << "Similarity (unrelated): " << sim13 << "\n";
+    assert(sim12 > 0.45);
+    assert(sim13 < 0.15);
+    std::cout << "[PASS] Jaccard shingle-based near-duplicate detection test\n";
 
     std::cout << "\n[SUCCESS] All SOTA Crawler upgrade tests passed flawlessly!\n";
     return 0;

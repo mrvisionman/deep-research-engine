@@ -641,6 +641,53 @@ static std::vector<std::pair<std::string, std::string>> extractQA(const std::vec
     return qaList;
 }
 
+static double computeJaccardSimilarity(const std::string &s1, const std::string &s2) {
+    auto getShingles = [](const std::string &s) {
+        std::string cleaned;
+        for (char c : s) {
+            if (std::isalnum((unsigned char)c) || std::isspace((unsigned char)c)) {
+                cleaned += std::tolower((unsigned char)c);
+            }
+        }
+        std::istringstream iss(cleaned);
+        std::vector<std::string> words;
+        std::string w;
+        while (iss >> w) {
+            if (w.size() > 1 && w != "the" && w != "and" && w != "for" && w != "with") {
+                words.push_back(w);
+            }
+        }
+
+        std::set<std::string> shingles;
+        if (words.size() < 2) {
+            for (const auto &word : words) shingles.insert(word);
+            return shingles;
+        }
+
+        for (size_t i = 0; i < words.size() - 1; i++) {
+            shingles.insert(words[i] + " " + words[i+1]);
+        }
+        return shingles;
+    };
+
+    auto shingles1 = getShingles(s1);
+    auto shingles2 = getShingles(s2);
+
+    if (shingles1.empty() || shingles2.empty()) return 0.0;
+
+    size_t intersectionSize = 0;
+    for (const auto &sh : shingles1) {
+        if (shingles2.find(sh) != shingles2.end()) {
+            intersectionSize++;
+        }
+    }
+
+    size_t unionSize = shingles1.size() + shingles2.size() - intersectionSize;
+    if (unionSize == 0) return 0.0;
+
+    return (double)intersectionSize / unionSize;
+}
+
 static std::string generateSOTAReport(const std::vector<std::pair<std::string, std::string>> &scrapedPages, const std::string &query) {
     std::vector<ResearchPage> pages;
     std::set<std::string> domains;
@@ -700,7 +747,7 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
        << "--------------------------------------------------------------------------------\n";
 
     std::vector<std::string> extractedFindings;
-    std::set<std::string> lowercaseFindings;
+    std::vector<std::string> rawClaimsList;
 
     size_t scanLimit = std::min(pages.size(), (size_t)12);
     for (size_t i = 0; i < scanLimit; i++) {
@@ -710,19 +757,16 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         auto sentences = splitSentences(p.body);
         for (const auto &s : sentences) {
             if (isStatisticalOrKeyClaim(s)) {
-                std::string sLower = s;
-                std::transform(sLower.begin(), sLower.end(), sLower.begin(), ::tolower);
-
                 bool isDup = false;
-                for (const auto &lf : lowercaseFindings) {
-                    if (lf.find(sLower) != std::string::npos || sLower.find(lf) != std::string::npos) {
+                for (const auto &rf : rawClaimsList) {
+                    if (computeJaccardSimilarity(s, rf) > 0.45) {
                         isDup = true;
                         break;
                     }
                 }
 
                 if (!isDup) {
-                    lowercaseFindings.insert(sLower);
+                    rawClaimsList.push_back(s);
 
                     std::string domainRef = "Web";
                     size_t hostStart = p.url.find("://");
@@ -893,7 +937,7 @@ public:
         unsigned int seed = (unsigned int)std::time(nullptr) + (unsigned int)std::hash<std::string>{}(url);
         std::string ua = uas[seed % uas.size()];
 
-        std::string cmd = "curl -s -L --compressed -b \"\" -m " + std::to_string(timeoutSeconds) + " --max-filesize 5242880 "
+        std::string cmd = "curl -s -L --compressed -b \"\" --retry 3 --retry-delay 1 -m " + std::to_string(timeoutSeconds) + " --max-filesize 5242880 "
                           "-H \"User-Agent: " + ua + "\" "
                           "-H \"Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8\" "
                           "-H \"Accept-Language: en-US,en;q=0.9\" "
@@ -919,6 +963,16 @@ public:
         }
         pclose(pipe);
         return result;
+    }
+
+    std::string extractHost(const std::string &url) {
+        size_t start = url.find("://");
+        if (start == std::string::npos) return "";
+        size_t end = url.find("/", start + 3);
+        if (end == std::string::npos) {
+            return url.substr(start + 3);
+        }
+        return url.substr(start + 3, end - (start + 3));
     }
 
     bool isValidResultURL(const std::string &url) {
@@ -1029,7 +1083,20 @@ public:
             t.wait();
         }
 
-        size_t toFetch = std::min(discoveredURLs.size(), maxSites);
+        std::map<std::string, size_t> domainCrawlCounts;
+        std::vector<std::string> targetURLs;
+        for (const auto &url : discoveredURLs) {
+            std::string host = extractHost(url);
+            if (domainCrawlCounts[host] < 5) {
+                domainCrawlCounts[host]++;
+                targetURLs.push_back(url);
+                if (targetURLs.size() >= maxSites) {
+                    break;
+                }
+            }
+        }
+
+        size_t toFetch = targetURLs.size();
         logCb("[phase] Phase 1b: Crawling search results (" + std::to_string(toFetch) + " pages) with concurrency limit " + std::to_string(concurrencyLimit) + "...");
 
         std::vector<std::future<void>> crawlTasks;
@@ -1040,7 +1107,7 @@ public:
         std::condition_variable cv;
 
         for (size_t i = 0; i < toFetch; i++) {
-            std::string url = discoveredURLs[i];
+            std::string url = targetURLs[i];
 
             std::unique_lock<std::mutex> lock(queueMutex);
             cv.wait(lock, [&]() { return activeCount < concurrencyLimit; });
@@ -1080,11 +1147,24 @@ public:
             }
         }
 
-        size_t deepLimit = std::min(toBeCrawled.size(), maxSites / 3);
+        std::vector<std::string> deepTargetURLs;
+        size_t limit = maxSites / 3;
+        for (const auto &url : toBeCrawled) {
+            std::string host = extractHost(url);
+            if (domainCrawlCounts[host] < 5) {
+                domainCrawlCounts[host]++;
+                deepTargetURLs.push_back(url);
+                if (deepTargetURLs.size() >= limit) {
+                    break;
+                }
+            }
+        }
+
+        size_t deepLimit = deepTargetURLs.size();
         logCb("[phase] Fetching " + std::to_string(deepLimit) + " additional deep crawl pages with concurrency limit " + std::to_string(concurrencyLimit) + "...");
         std::vector<std::future<void>> deepTasks;
         for (size_t i = 0; i < deepLimit; i++) {
-            std::string url = toBeCrawled[i];
+            std::string url = deepTargetURLs[i];
 
             std::unique_lock<std::mutex> lock(queueMutex);
             cv.wait(lock, [&]() { return activeCount < concurrencyLimit; });
