@@ -75,56 +75,93 @@ struct TextBlock {
 };
 
 static std::string stripTags(const std::string &html) {
-    std::string clean = std::regex_replace(html, std::regex(R"(<!--[\s\S]*?-->)"), "");
-
-    clean = std::regex_replace(clean, std::regex(R"(<script[\s\S]*?</script>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<style[\s\S]*?</style>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<noscript[\s\S]*?</noscript>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<iframe[\s\S]*?</iframe>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<svg[\s\S]*?</svg>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<nav[\s\S]*?</nav>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<footer[\s\S]*?</footer>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<header[\s\S]*?</header>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<aside[\s\S]*?</aside>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<form[\s\S]*?</form>)", std::regex::icase), " ");
-
     std::vector<TextBlock> blocks;
     TextBlock currentBlock;
 
     bool inTag = false;
     bool inLink = false;
     std::string tagBuf;
+    std::vector<std::string> skipStack;
 
-    for (size_t i = 0; i < clean.size(); i++) {
-        char c = clean[i];
+    auto isIgnoreTag = [](const std::string &t) {
+        return t == "script" || t == "style" || t == "noscript" || t == "iframe" ||
+               t == "svg" || t == "nav" || t == "footer" || t == "header" ||
+               t == "aside" || t == "form";
+    };
+
+    for (size_t i = 0; i < html.size(); i++) {
+        char c = html[i];
+
+        if (c == '<' && i + 3 < html.size() && html[i+1] == '!' && html[i+2] == '-' && html[i+3] == '-') {
+            size_t endComment = html.find("-->", i + 4);
+            if (endComment != std::string::npos) {
+                i = endComment + 2;
+            } else {
+                i = html.size();
+            }
+            continue;
+        }
+
         if (c == '<') {
             inTag = true;
             tagBuf = "<";
             continue;
         }
+
         if (inTag) {
             tagBuf += c;
             if (c == '>') {
                 inTag = false;
-                std::string lowerTag = tagBuf;
+                std::string rawTag = tagBuf;
+                std::string lowerTag = rawTag;
                 std::transform(lowerTag.begin(), lowerTag.end(), lowerTag.begin(), ::tolower);
 
-                if (lowerTag.rfind("<a", 0) == 0) {
-                    inLink = true;
-                } else if (lowerTag == "</a>") {
-                    inLink = false;
+                std::string tagName;
+                bool isClose = false;
+                size_t tagStart = 1;
+                if (lowerTag.size() > 1 && lowerTag[1] == '/') {
+                    isClose = true;
+                    tagStart = 2;
+                }
+                for (size_t j = tagStart; j < lowerTag.size() - 1; j++) {
+                    char tc = lowerTag[j];
+                    if (tc == ' ' || tc == '\t' || tc == '\n' || tc == '\r' || tc == '/' || tc == '>') {
+                        break;
+                    }
+                    tagName += tc;
                 }
 
-                if (lowerTag.rfind("<p", 0) == 0 || lowerTag.rfind("<div", 0) == 0 ||
-                    lowerTag.rfind("<li", 0) == 0 || lowerTag.rfind("<tr", 0) == 0 ||
-                    lowerTag.rfind("<h", 0) == 0 || lowerTag == "<br>" || lowerTag == "<br/>") {
-                    if (!currentBlock.text.empty()) {
-                        blocks.push_back(currentBlock);
-                        currentBlock = TextBlock();
+                if (isClose) {
+                    if (!skipStack.empty() && skipStack.back() == tagName) {
+                        skipStack.pop_back();
+                    } else if (tagName == "a") {
+                        inLink = false;
+                    }
+                } else {
+                    if (isIgnoreTag(tagName)) {
+                        skipStack.push_back(tagName);
+                    } else if (tagName == "a") {
+                        inLink = true;
+                    }
+                }
+
+                if (skipStack.empty()) {
+                    if (tagName == "p" || tagName == "div" || tagName == "li" ||
+                        tagName == "tr" || tagName == "h1" || tagName == "h2" ||
+                        tagName == "h3" || tagName == "h4" || tagName == "h5" ||
+                        tagName == "h6" || tagName == "br") {
+                        if (!currentBlock.text.empty()) {
+                            blocks.push_back(currentBlock);
+                            currentBlock = TextBlock();
+                        }
                     }
                 }
                 tagBuf.clear();
             }
+            continue;
+        }
+
+        if (!skipStack.empty()) {
             continue;
         }
 
@@ -297,6 +334,16 @@ static std::vector<Link> extractLinks(const std::string &html, const std::string
     return links;
 }
 
+static std::string normalizeTerm(const std::string &t) {
+    std::string clean;
+    for (char c : t) {
+        if (std::isalnum((unsigned char)c)) {
+            clean += std::tolower((unsigned char)c);
+        }
+    }
+    return clean;
+}
+
 static double computeRelevance(const std::string &text, const PageMetadata &meta, const std::string &url, const std::string &query) {
     std::string lowerText = text;
     std::string lowerQuery = query;
@@ -316,13 +363,19 @@ static double computeRelevance(const std::string &text, const PageMetadata &meta
     std::vector<std::string> terms;
     std::string term;
     while (qStream >> term) {
-        if (term.size() > 1 && term != "the" && term != "and" && term != "for" && term != "with") {
-            terms.push_back(term);
+        std::string cleanedTerm = normalizeTerm(term);
+        if (cleanedTerm.size() > 1 && cleanedTerm != "the" && cleanedTerm != "and" && cleanedTerm != "for" && cleanedTerm != "with") {
+            terms.push_back(cleanedTerm);
         }
     }
     if (terms.empty()) {
         std::istringstream qStreamFallback(lowerQuery);
-        while (qStreamFallback >> term) terms.push_back(term);
+        while (qStreamFallback >> term) {
+            std::string cleanedTerm = normalizeTerm(term);
+            if (!cleanedTerm.empty()) {
+                terms.push_back(cleanedTerm);
+            }
+        }
     }
     if (terms.empty()) return 0.0;
 
@@ -836,6 +889,31 @@ int main() {
     assert(report.find("TIER 1:") != std::string::npos);
     assert(report.find("Quantum Computing Breakthrough") != std::string::npos);
     std::cout << "[PASS] SOTA synthesis report test\n";
+
+    // 9. Adversarial Test: ReDoS-prone complex nested elements & malformed comments
+    std::string redosHtml = "<div><!-- malformed comment without close <script>alert(1)</script> <style>body{color:red}</style> <nav>Nested link lists <a href='/foo'>Link</a></nav></div>";
+    std::string redosStripped = html::stripTags(redosHtml);
+    std::cout << "ReDoS Stripped text: " << redosStripped << "\n";
+    assert(redosStripped.find("alert") == std::string::npos);
+    assert(redosStripped.find("color") == std::string::npos);
+    std::cout << "[PASS] Adversarial ReDoS & comment strip test\n";
+
+    // 10. Adversarial Test: Malformed UTF-8 and raw binary strings
+    std::string malformedHtml = "<html><title>\xff\xfe\xfc Malformed Title</title><body>Some \xff\xfe text \x80\x81.</body></html>";
+    html::PageMetadata malformedMeta = html::extractMetadata(malformedHtml);
+    std::string malformedStripped = html::stripTags(malformedHtml);
+    std::cout << "Malformed title: " << malformedMeta.title << "\n";
+    std::cout << "Malformed stripped: " << malformedStripped << "\n";
+    assert(!malformedMeta.title.empty());
+    assert(malformedStripped.find("text") != std::string::npos);
+    std::cout << "[PASS] Adversarial malformed UTF-8 robustness test\n";
+
+    // 11. Adversarial Test: Punctuated and empty query normalization
+    std::string punctuatedQuery = "Quantum, !!! Computing???";
+    double punctuatedRel = html::computeRelevance(bodyText, meta, "https://mit.edu/quantum-physics", punctuatedQuery);
+    std::cout << "Punctuated Query Relevance: " << punctuatedRel << "\n";
+    assert(punctuatedRel > 0.5); // Punctuated terms should still match clean text
+    std::cout << "[PASS] Adversarial query punctuation normalization test\n";
 
     std::cout << "\n[SUCCESS] All SOTA Crawler upgrade tests passed flawlessly!\n";
     return 0;

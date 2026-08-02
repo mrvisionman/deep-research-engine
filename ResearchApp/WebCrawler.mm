@@ -38,6 +38,13 @@ static NSString *randomUA() {
     return kUserAgents[arc4random_uniform((uint32_t)kUserAgents.count)];
 }
 
+static std::string safeUTF8String(NSString *nsstr) {
+    if (!nsstr || nsstr == nil) return "";
+    const char *utf8 = [nsstr UTF8String];
+    if (!utf8) return "";
+    return std::string(utf8);
+}
+
 #pragma mark - C++ HTML Parser
 
 namespace html {
@@ -105,56 +112,85 @@ struct TextBlock {
 };
 
 static std::string stripTags(const std::string &html) {
-    // 1. Remove comments
-    std::string clean = std::regex_replace(html, std::regex(R"(<!--[\s\S]*?-->)"), "");
-
-    // 2. Remove script/style/noscript/iframe/svg/aside/header/footer/nav blocks
-    clean = std::regex_replace(clean, std::regex(R"(<script[\s\S]*?</script>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<style[\s\S]*?</style>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<noscript[\s\S]*?</noscript>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<iframe[\s\S]*?</iframe>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<svg[\s\S]*?</svg>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<nav[\s\S]*?</nav>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<footer[\s\S]*?</footer>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<header[\s\S]*?</header>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<aside[\s\S]*?</aside>)", std::regex::icase), " ");
-    clean = std::regex_replace(clean, std::regex(R"(<form[\s\S]*?</form>)", std::regex::icase), " ");
-
     std::vector<TextBlock> blocks;
     TextBlock currentBlock;
 
     bool inTag = false;
     bool inLink = false;
     std::string tagBuf;
+    std::vector<std::string> skipStack;
+
+    auto isIgnoreTag = [](const std::string &t) {
+        return t == "script" || t == "style" || t == "noscript" || t == "iframe" ||
+               t == "svg" || t == "nav" || t == "footer" || t == "header" ||
+               t == "aside" || t == "form";
+    };
     
-    for (size_t i = 0; i < clean.size(); i++) {
-        char c = clean[i];
+    for (size_t i = 0; i < html.size(); i++) {
+        char c = html[i];
+
+        if (c == '<' && i + 3 < html.size() && html[i+1] == '!' && html[i+2] == '-' && html[i+3] == '-') {
+            size_t endComment = html.find("-->", i + 4);
+            if (endComment != std::string::npos) {
+                i = endComment + 2;
+            } else {
+                i = html.size();
+            }
+            continue;
+        }
+
         if (c == '<') {
             inTag = true;
             tagBuf = "<";
             continue;
         }
+
         if (inTag) {
             tagBuf += c;
             if (c == '>') {
                 inTag = false;
-                std::string lowerTag = tagBuf;
+                std::string rawTag = tagBuf;
+                std::string lowerTag = rawTag;
                 std::transform(lowerTag.begin(), lowerTag.end(), lowerTag.begin(), ::tolower);
 
-                // Check if link tag
-                if (lowerTag.rfind("<a", 0) == 0) {
-                    inLink = true;
-                } else if (lowerTag == "</a>") {
-                    inLink = false;
+                std::string tagName;
+                bool isClose = false;
+                size_t tagStart = 1;
+                if (lowerTag.size() > 1 && lowerTag[1] == '/') {
+                    isClose = true;
+                    tagStart = 2;
+                }
+                for (size_t j = tagStart; j < lowerTag.size() - 1; j++) {
+                    char tc = lowerTag[j];
+                    if (tc == ' ' || tc == '\t' || tc == '\n' || tc == '\r' || tc == '/' || tc == '>') {
+                        break;
+                    }
+                    tagName += tc;
                 }
 
-                // Check if block delimiter tag
-                if (lowerTag.rfind("<p", 0) == 0 || lowerTag.rfind("<div", 0) == 0 ||
-                    lowerTag.rfind("<li", 0) == 0 || lowerTag.rfind("<tr", 0) == 0 ||
-                    lowerTag.rfind("<h", 0) == 0 || lowerTag == "<br>" || lowerTag == "<br/>") {
-                    if (!currentBlock.text.empty()) {
-                        blocks.push_back(currentBlock);
-                        currentBlock = TextBlock();
+                if (isClose) {
+                    if (!skipStack.empty() && skipStack.back() == tagName) {
+                        skipStack.pop_back();
+                    } else if (tagName == "a") {
+                        inLink = false;
+                    }
+                } else {
+                    if (isIgnoreTag(tagName)) {
+                        skipStack.push_back(tagName);
+                    } else if (tagName == "a") {
+                        inLink = true;
+                    }
+                }
+
+                if (skipStack.empty()) {
+                    if (tagName == "p" || tagName == "div" || tagName == "li" ||
+                        tagName == "tr" || tagName == "h1" || tagName == "h2" ||
+                        tagName == "h3" || tagName == "h4" || tagName == "h5" ||
+                        tagName == "h6" || tagName == "br") {
+                        if (!currentBlock.text.empty()) {
+                            blocks.push_back(currentBlock);
+                            currentBlock = TextBlock();
+                        }
                     }
                 }
                 tagBuf.clear();
@@ -162,7 +198,10 @@ static std::string stripTags(const std::string &html) {
             continue;
         }
 
-        // Accumulate text
+        if (!skipStack.empty()) {
+            continue;
+        }
+
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
             if (!currentBlock.text.empty() && currentBlock.text.back() != ' ') {
                 currentBlock.text += ' ';
@@ -180,7 +219,6 @@ static std::string stripTags(const std::string &html) {
         blocks.push_back(currentBlock);
     }
 
-    // 3. Filter blocks based on link-density and clean HTML entities
     std::string resultText;
     for (auto &b : blocks) {
         size_t s = b.text.find_first_not_of(" ");
@@ -333,6 +371,16 @@ static std::vector<Link> extractLinks(const std::string &html, const std::string
     return links;
 }
 
+static std::string normalizeTerm(const std::string &t) {
+    std::string clean;
+    for (char c : t) {
+        if (std::isalnum((unsigned char)c)) {
+            clean += std::tolower((unsigned char)c);
+        }
+    }
+    return clean;
+}
+
 static double computeRelevance(const std::string &text, const PageMetadata &meta, const std::string &url, const std::string &query) {
     std::string lowerText = text;
     std::string lowerQuery = query;
@@ -352,13 +400,19 @@ static double computeRelevance(const std::string &text, const PageMetadata &meta
     std::vector<std::string> terms;
     std::string term;
     while (qStream >> term) {
-        if (term.size() > 1 && term != "the" && term != "and" && term != "for" && term != "with" && term != "the") {
-            terms.push_back(term);
+        std::string cleanedTerm = normalizeTerm(term);
+        if (cleanedTerm.size() > 1 && cleanedTerm != "the" && cleanedTerm != "and" && cleanedTerm != "for" && cleanedTerm != "with") {
+            terms.push_back(cleanedTerm);
         }
     }
     if (terms.empty()) {
         std::istringstream qStreamFallback(lowerQuery);
-        while (qStreamFallback >> term) terms.push_back(term);
+        while (qStreamFallback >> term) {
+            std::string cleanedTerm = normalizeTerm(term);
+            if (!cleanedTerm.empty()) {
+                terms.push_back(cleanedTerm);
+            }
+        }
     }
     if (terms.empty()) return 0.0;
     
@@ -825,8 +879,12 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
 
 - (void)crawlWithQuery:(NSString *)query maxSites:(NSInteger)maxSites completion:(void (^)(void))completion {
     self.running->store(true);
-    [self.visitedURLs removeAllObjects];
-    [self.cache removeAllObjects];
+    @synchronized(self.visitedURLs) {
+        [self.visitedURLs removeAllObjects];
+    }
+    @synchronized(self.cache) {
+        [self.cache removeAllObjects];
+    }
     
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [self phase1:query maxSites:maxSites];
@@ -875,21 +933,23 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         
         [self fetchSearchPage:urlStr engine:engine completion:^(NSString *html, NSInteger linkCount) {
             if (html) {
-                std::string cppHtml(html.UTF8String);
-                std::string base(urlStr.UTF8String);
+                std::string cppHtml = safeUTF8String(html);
+                std::string base = safeUTF8String(urlStr);
                 auto links = html::extractLinks(cppHtml, base);
                 
                 NSInteger validCount = 0;
-                @synchronized(discoveredURLs) {
-                    for (auto &link : links) {
-                        @try {
-                            NSString *nsURL = [NSString stringWithUTF8String:link.url.c_str()];
-                            if ([self isValidResultURL:nsURL] && ![self.visitedURLs containsObject:nsURL]) {
-                                [discoveredURLs addObject:nsURL];
-                                [self.visitedURLs addObject:nsURL];
-                                validCount++;
-                            }
-                        } @catch (NSException *e) { }
+                @synchronized(self.visitedURLs) {
+                    @synchronized(discoveredURLs) {
+                        for (auto &link : links) {
+                            @try {
+                                NSString *nsURL = [NSString stringWithUTF8String:link.url.c_str()];
+                                if ([self isValidResultURL:nsURL] && ![self.visitedURLs containsObject:nsURL]) {
+                                    [discoveredURLs addObject:nsURL];
+                                    [self.visitedURLs addObject:nsURL];
+                                    validCount++;
+                                }
+                            } @catch (NSException *e) { }
+                        }
                     }
                 }
                 linkCount = validCount;
@@ -953,9 +1013,13 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
                 for (auto &link : links) {
                     @try {
                         NSString *nsURL = [NSString stringWithUTF8String:link.url.c_str()];
-                        if ([self isValidResultURL:nsURL] && ![self.visitedURLs containsObject:nsURL]) {
-                            [toBeCrawled addObject:nsURL];
-                            [self.visitedURLs addObject:nsURL];
+                        if ([self isValidResultURL:nsURL]) {
+                            @synchronized(self.visitedURLs) {
+                                if (![self.visitedURLs containsObject:nsURL]) {
+                                    [toBeCrawled addObject:nsURL];
+                                    [self.visitedURLs addObject:nsURL];
+                                }
+                            }
                         }
                     } @catch (NSException *e) { }
                 }
@@ -991,11 +1055,11 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         for (NSString *url in self.cache) {
             NSString *html = self.cache[url];
             if (html.length < 50) continue;
-            scrapedPages.push_back({std::string(url.UTF8String), std::string(html.UTF8String)});
+            scrapedPages.push_back({safeUTF8String(url), safeUTF8String(html)});
         }
     }
     
-    std::string report = html::generateSOTAReport(scrapedPages, std::string(query.UTF8String));
+    std::string report = html::generateSOTAReport(scrapedPages, safeUTF8String(query));
     NSString *nsReport = [NSString stringWithUTF8String:report.c_str()];
     
     [self.delegate crawler:self didCompleteSummary:nsReport];
@@ -1017,6 +1081,20 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         }
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         if (http.statusCode >= 400) {
+            completion(nil, 0);
+            return;
+        }
+        NSString *mimeType = [http MIMEType];
+        if (mimeType) {
+            NSString *lowerMime = [mimeType lowercaseString];
+            if (![lowerMime containsString:@"text/html"] &&
+                ![lowerMime containsString:@"xhtml"] &&
+                ![lowerMime containsString:@"xml"]) {
+                completion(nil, 0);
+                return;
+            }
+        }
+        if (data.length > 5 * 1024 * 1024) {
             completion(nil, 0);
             return;
         }
@@ -1046,6 +1124,21 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         if (http.statusCode >= 400) { completion(); return; }
         
+        NSString *mimeType = [http MIMEType];
+        if (mimeType) {
+            NSString *lowerMime = [mimeType lowercaseString];
+            if (![lowerMime containsString:@"text/html"] &&
+                ![lowerMime containsString:@"xhtml"] &&
+                ![lowerMime containsString:@"xml"]) {
+                completion();
+                return;
+            }
+        }
+        if (data.length > 5 * 1024 * 1024) {
+            completion();
+            return;
+        }
+
         NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if (!html) html = [[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding];
         if (!html || html.length < 50) { completion(); return; }
@@ -1054,9 +1147,9 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
             self.cache[urlString] = html;
         }
         
-        std::string cppHtml(html.UTF8String);
-        std::string cppQuery(query.UTF8String);
-        std::string cppUrl(urlString.UTF8String);
+        std::string cppHtml = safeUTF8String(html);
+        std::string cppQuery = safeUTF8String(query);
+        std::string cppUrl = safeUTF8String(urlString);
         PageMetadata metadata = html::extractMetadata(cppHtml);
         std::string text = html::stripTags(cppHtml);
         double relevance = html::computeRelevance(text, metadata, cppUrl, cppQuery);
@@ -1069,7 +1162,15 @@ static std::string generateSOTAReport(const std::vector<std::pair<std::string, s
         
         [self.delegate crawler:self didFindResultWithTitle:nsTitle url:urlString snippet:snippet sourceName:source relevance:relevance];
         
-        NSString *status = [NSString stringWithFormat:@"Crawled %lu | %ld domains | %@", (unsigned long)self.cache.count, (long)self.visitedURLs.count, urlString];
+        NSUInteger visitedCount = 0;
+        @synchronized(self.visitedURLs) {
+            visitedCount = self.visitedURLs.count;
+        }
+        NSUInteger cacheCount = 0;
+        @synchronized(self.cache) {
+            cacheCount = self.cache.count;
+        }
+        NSString *status = [NSString stringWithFormat:@"Crawled %lu | %ld domains | %@", (unsigned long)cacheCount, (long)visitedCount, urlString];
         [self.delegate crawler:self didUpdateStatus:status];
         
         completion();
